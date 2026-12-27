@@ -250,7 +250,7 @@ model Bill {
   subtotal    Float
   discount    Float    @default(0)
   total       Float
-  status      String   @default("ACTIVE")  // ACTIVE | CANCELLED | HELD
+  status      String   @default("ACTIVE")  // ACTIVE | CANCELLED | HELD | PENDING
   note        String?
   printCount  Int      @default(0)
   printedAt   DateTime?

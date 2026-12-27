@@ -5,6 +5,7 @@ import morgan from 'morgan';
 import rateLimit from 'express-rate-limit';
 
 import { authRouter } from './routes/auth.routes';
+import { setupRouter } from './routes/setup.routes';
 import { userRouter } from './routes/user.routes';
 import { counterRouter } from './routes/counter.routes';
 import { productRouter } from './routes/product.routes';
@@ -95,6 +96,7 @@ app.get('/health', (_req, res) => {
 });
 
 // ── API routes ────────────────────────────────────────────────────
+app.use('/api/setup', apiLimiter, setupRouter);    // public — first-launch only
 app.use('/api/auth', authLimiter, authRouter);
 app.use('/api/users', apiLimiter, userRouter);
 app.use('/api/counters', apiLimiter, counterRouter);

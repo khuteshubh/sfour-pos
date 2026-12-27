@@ -81,6 +81,31 @@ function divider(width: number, char = '-'): string {
   return char.repeat(width);
 }
 
+export interface ReceiptDraftItem {
+  name: string;
+  unit: string;
+  qty: number;
+  unitPrice: number;
+  subtotal: number;
+  mrp?: number | null;
+  hsnCode?: string | null;
+}
+
+/** Slip contents already known at the counter, before stock is written. */
+export interface ReceiptDraft {
+  billNo: string;
+  tokenNo: number | null;
+  createdAt: Date;
+  counterName: string;
+  cashierName: string;
+  customer: { name: string; phone: string | null } | null;
+  items: ReceiptDraftItem[];
+  subtotal: number;
+  discount: number;
+  total: number;
+  payments: Array<{ method: string; amount: number }>;
+}
+
 /**
  * Renders a bill into structured receipt lines based on the print profile.
  * This is the single place that knows about formatting — change it here to
@@ -100,6 +125,34 @@ export async function renderReceipt(billId: number, profileId?: number): Promise
 
   if (!bill) throw new Error('Bill not found');
 
+  return renderReceiptDraft({
+    billNo: bill.billNo,
+    tokenNo: bill.tokenNo,
+    createdAt: bill.createdAt,
+    counterName: bill.counter.name,
+    cashierName: bill.user.name,
+    customer: bill.customer,
+    items: bill.items.map((item) => {
+      const product = item.product as typeof item.product & { mrp?: number | null; hsnCode?: string | null };
+      return {
+        name: item.product.printName ?? item.product.name,
+        unit: item.product.unit,
+        qty: item.qty,
+        unitPrice: item.unitPrice,
+        subtotal: item.subtotal,
+        mrp: product.mrp,
+        hsnCode: product.hsnCode,
+      };
+    }),
+    subtotal: bill.subtotal,
+    discount: bill.discount,
+    total: bill.total,
+    payments: bill.payments.map((pay) => ({ method: pay.method, amount: pay.amount })),
+  }, profileId);
+}
+
+/** Builds the same slip from cart data so printing does not wait for stock. */
+export async function renderReceiptDraft(draft: ReceiptDraft, profileId?: number): Promise<RenderedReceipt> {
   const settings = await getSettings();
   const profile = await getActivePrintProfile(profileId);
   if (!profile) throw new Error('No print profile configured. Add one in Settings → Print Profiles.');
@@ -125,14 +178,14 @@ export async function renderReceipt(billId: number, profileId?: number): Promise
   lines.push({ type: 'DIVIDER', text: divider(W) });
 
   // ── Bill meta ────────────────────────────────────────────────────
-  const dateStr = new Date(bill.createdAt).toLocaleString('en-IN', {
+  const dateStr = new Date(draft.createdAt).toLocaleString('en-IN', {
     day: '2-digit', month: '2-digit', year: 'numeric',
     hour: '2-digit', minute: '2-digit', hour12: true,
   });
-  lines.push({ type: 'HEADER', left: `Bill: ${bill.billNo}`, right: `Token: ${bill.tokenNo ?? '—'}` });
+  lines.push({ type: 'HEADER', left: `Bill: ${draft.billNo}`, right: `Token: ${draft.tokenNo ?? '—'}` });
   lines.push({ type: 'HEADER', text: dateStr, center: true });
-  if (bill.customer) lines.push({ type: 'HEADER', left: `Customer: ${bill.customer.name}`, right: bill.customer.phone ?? '' });
-  lines.push({ type: 'HEADER', left: `Counter: ${bill.counter.name}`, right: `Cashier: ${bill.user.name}` });
+  if (draft.customer) lines.push({ type: 'HEADER', left: `Customer: ${draft.customer.name}`, right: draft.customer.phone ?? '' });
+  lines.push({ type: 'HEADER', left: `Counter: ${draft.counterName}`, right: `Cashier: ${draft.cashierName}` });
 
   lines.push({ type: 'DIVIDER', text: divider(W) });
   lines.push({ type: 'ITEM', left: 'Item', right: 'Qty  Rate  Amount', bold: true });
@@ -143,9 +196,9 @@ export async function renderReceipt(billId: number, profileId?: number): Promise
   const bizSetting = await prisma.setting.findUnique({ where: { key: 'businessType' } });
   const isSuper = bizSetting?.value === 'SUPERMARKET';
 
-  for (const item of bill.items) {
-    const displayName = item.product.printName ?? item.product.name;
-    const unit = item.product.unit;
+  for (const item of draft.items) {
+    const displayName = item.name;
+    const unit = item.unit;
     const qtyStr = `${item.qty}${unit}`;
     const rateStr = `${item.unitPrice}`;
     const amtStr = `${sym}${item.subtotal.toFixed(2)}`;
@@ -153,14 +206,12 @@ export async function renderReceipt(billId: number, profileId?: number): Promise
     const name = displayName.length > nameW ? displayName.slice(0, nameW - 1) + '…' : displayName;
     lines.push({ type: 'ITEM', left: name, right: `${qtyStr} ${rateStr} ${amtStr}` });
 
-    // Show MRP and HSN on supermarket receipts if the product has them
-    const pAny = item.product as Record<string, unknown>;
     if (isSuper) {
-      if (pAny['mrp'] && Number(pAny['mrp']) > 0) {
-        lines.push({ type: 'ITEM', text: `  MRP: ${sym}${Number(pAny['mrp']).toFixed(2)}`, center: false });
+      if (item.mrp && Number(item.mrp) > 0) {
+        lines.push({ type: 'ITEM', text: `  MRP: ${sym}${Number(item.mrp).toFixed(2)}`, center: false });
       }
-      if (pAny['hsnCode']) {
-        lines.push({ type: 'ITEM', text: `  HSN: ${pAny['hsnCode']}`, center: false });
+      if (item.hsnCode) {
+        lines.push({ type: 'ITEM', text: `  HSN: ${item.hsnCode}`, center: false });
       }
     }
   }
@@ -168,20 +219,20 @@ export async function renderReceipt(billId: number, profileId?: number): Promise
   lines.push({ type: 'DIVIDER', text: divider(W) });
 
   // ── Totals ───────────────────────────────────────────────────────
-  lines.push({ type: 'SUBTOTAL', left: 'Subtotal', right: `${sym}${bill.subtotal.toFixed(2)}` });
-  if (bill.discount > 0) {
-    lines.push({ type: 'DISCOUNT', left: 'Discount', right: `-${sym}${bill.discount.toFixed(2)}` });
+  lines.push({ type: 'SUBTOTAL', left: 'Subtotal', right: `${sym}${draft.subtotal.toFixed(2)}` });
+  if (draft.discount > 0) {
+    lines.push({ type: 'DISCOUNT', left: 'Discount', right: `-${sym}${draft.discount.toFixed(2)}` });
   }
-  lines.push({ type: 'TOTAL', left: 'TOTAL', right: `${sym}${bill.total.toFixed(2)}`, bold: true, double: true });
+  lines.push({ type: 'TOTAL', left: 'TOTAL', right: `${sym}${draft.total.toFixed(2)}`, bold: true, double: true });
 
   lines.push({ type: 'DIVIDER', text: divider(W) });
 
   // ── Payments ─────────────────────────────────────────────────────
-  for (const pay of bill.payments) {
+  for (const pay of draft.payments) {
     lines.push({ type: 'PAYMENT', left: pay.method, right: `${sym}${pay.amount.toFixed(2)}` });
   }
-  const totalPaid = bill.payments.reduce((s, p) => s + p.amount, 0);
-  const change = Math.max(0, totalPaid - bill.total);
+  const totalPaid = draft.payments.reduce((s, p) => s + p.amount, 0);
+  const change = Math.max(0, totalPaid - draft.total);
   if (change > 0) {
     lines.push({ type: 'CHANGE', left: 'Change', right: `${sym}${change.toFixed(2)}` });
   }
@@ -199,17 +250,17 @@ export async function renderReceipt(billId: number, profileId?: number): Promise
 
   // Short token for the customer. The bill above already has the shop, date, and items.
   const tokenLines: ReceiptLine[] = [];
-  if (profile.showTokenSlip && bill.tokenNo) {
-    tokenLines.push({ type: 'TOKEN', text: `TOKEN ${bill.tokenNo}`, bold: true, center: true });
-    tokenLines.push({ type: 'TOKEN', left: bill.billNo, right: `${sym}${bill.total.toFixed(2)}` });
+  if (profile.showTokenSlip && draft.tokenNo) {
+    tokenLines.push({ type: 'TOKEN', text: `TOKEN ${draft.tokenNo}`, bold: true, center: true });
+    tokenLines.push({ type: 'TOKEN', left: draft.billNo, right: `${sym}${draft.total.toFixed(2)}` });
   }
 
   return {
     lines,
     tokenLines,
     profile,
-    billNo: bill.billNo,
-    tokenNo: bill.tokenNo,
+    billNo: draft.billNo,
+    tokenNo: draft.tokenNo,
   };
 }
 

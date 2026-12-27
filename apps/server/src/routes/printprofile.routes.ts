@@ -31,8 +31,8 @@ printProfileRouter.post(
     body('showLogo').optional().isBoolean(),
     body('showGstin').optional().isBoolean(),
     body('showTokenSlip').optional().isBoolean(),
-    body('headerText').optional().isString(),
-    body('footerText').optional().isString(),
+    body('headerText').optional({ nullable: true }).isString(),
+    body('footerText').optional({ nullable: true }).isString(),
     body('isDefault').optional().isBoolean(),
   ],
   validate,
@@ -62,8 +62,8 @@ printProfileRouter.put(
     body('showLogo').optional().isBoolean(),
     body('showGstin').optional().isBoolean(),
     body('showTokenSlip').optional().isBoolean(),
-    body('headerText').optional().isString(),
-    body('footerText').optional().isString(),
+    body('headerText').optional({ nullable: true }).isString(),
+    body('footerText').optional({ nullable: true }).isString(),
     body('isDefault').optional().isBoolean(),
     body('isActive').optional().isBoolean(),
   ],
@@ -73,7 +73,25 @@ printProfileRouter.put(
     const profile = await prisma.printProfile.findUnique({ where: { id } });
     if (!profile) return sendError(res, 'Profile not found', 404);
 
-    const data = req.body;
+    const {
+      name, paperWidthMm, charsPerLine, autoCut, openDrawer, fontScale,
+      showLogo, showGstin, showTokenSlip, headerText, footerText, isDefault, isActive,
+    } = req.body;
+    const data = {
+      ...(name !== undefined && { name }),
+      ...(paperWidthMm !== undefined && { paperWidthMm }),
+      ...(charsPerLine !== undefined && { charsPerLine }),
+      ...(autoCut !== undefined && { autoCut }),
+      ...(openDrawer !== undefined && { openDrawer }),
+      ...(fontScale !== undefined && { fontScale }),
+      ...(showLogo !== undefined && { showLogo }),
+      ...(showGstin !== undefined && { showGstin }),
+      ...(showTokenSlip !== undefined && { showTokenSlip }),
+      ...(headerText !== undefined && { headerText }),
+      ...(footerText !== undefined && { footerText }),
+      ...(isDefault !== undefined && { isDefault }),
+      ...(isActive !== undefined && { isActive }),
+    };
     if (data.isDefault) {
       await prisma.printProfile.updateMany({ data: { isDefault: false } });
     }

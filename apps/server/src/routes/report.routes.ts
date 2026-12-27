@@ -20,8 +20,14 @@ reportRouter.use(authenticate);
 // ── GET /api/reports/dashboard ────────────────────────────────────
 reportRouter.get('/dashboard', async (req: Request, res: Response) => {
   try {
-    const data = await getDashboard(req.query.date as string | undefined);
-    return sendSuccess(res, data);
+    const date = req.query.date as string | undefined;
+    // Owner sees every counter. A cashier stays on the counter they logged into.
+    if (req.user?.role === 'OWNER') {
+      return sendSuccess(res, await getDashboard(date));
+    }
+    const counterId = req.user?.counterId;
+    if (!counterId) return sendError(res, 'This counter is not set', 400);
+    return sendSuccess(res, await getDashboard(date, counterId));
   } catch (err) {
     return sendError(res, err instanceof Error ? err.message : 'Dashboard failed');
   }

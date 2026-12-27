@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  listProducts, listCategories, listCustomers, createBill, holdBill,
+  listProducts, listCategories, listCustomers, reserveBill, finalizeBill, holdBill,
   getHeldBills, discardHeldBill, getCurrentShift, openShift,
   getBillReceipt, markBillPrinted, listPrintProfiles, getSettings,
+  type RenderedReceipt,
   lookupProduct,
   type Product, type Category, type Bill, type Shift, type Customer,
-  type PrintProfile, type BillItemInput, type PaymentInput,
+  type PrintProfile, type BillItemInput, type PaymentInput, type ShopSettings,
 } from '../api/endpoints';
+import { formatReceipt } from '../print/formatReceipt';
+import { forgetPendingSale, readPendingSales, rememberPendingSale, type PendingSale } from '../print/pendingSale';
 import { useAuth } from '../store/auth';
 import { useSidebar } from '../store/sidebar';
 import QtyPicker from '../components/QtyPicker';
@@ -39,6 +42,7 @@ export default function Billing() {
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [profiles, setProfiles] = useState<PrintProfile[]>([]);
+  const [shopSettings, setShopSettings] = useState<ShopSettings | null>(null);
   const [shift, setShift] = useState<Shift | null>(null);
   const [shiftLoading, setShiftLoading] = useState(true);
 
@@ -90,18 +94,30 @@ export default function Billing() {
   // ── Status ───────────────────────────────────────────────────
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [pendingSave, setPendingSave] = useState<{
+    billId: number;
+    billNo: string;
+    items: BillItemInput[];
+    payments: PaymentInput[];
+  } | null>(null);
   const [lastBill, setLastBill] = useState<{
     id: number; billNo: string; tokenNo: number; total: number; change: number;
   } | null>(null);
+  const busyRef = useRef(false);
+  const slipCache = useRef<{ billId: number; receipt: RenderedReceipt; printerName: string } | null>(null);
 
   // ── Init ─────────────────────────────────────────────────────
   useEffect(() => {
     void (async () => {
       try {
-        const [p, c, pr] = await Promise.all([listProducts(), listCategories(), listPrintProfiles()]);
+        const [p, c, pr, settings] = await Promise.all([
+          listProducts(), listCategories(), listPrintProfiles(), getSettings(),
+        ]);
         setProducts(p);
         setCategories(c);
         setProfiles(pr);
+        setShopSettings(settings);
         const def = pr.find((x) => x.isDefault);
         if (def) setProfileId(def.id);
       } catch (e) {
@@ -116,21 +132,68 @@ export default function Billing() {
     setTimeout(() => searchRef.current?.focus(), 100);
   }, []);
 
+  useEffect(() => {
+    if (!window.desktop?.onPrintFailed) return;
+    return window.desktop.onPrintFailed((message) => {
+      setError(`Print: ${message}. Use Reprint.`);
+    });
+  }, []);
+
+  useEffect(() => {
+    const queued = readPendingSales();
+    if (queued.length === 0) return;
+    void (async () => {
+      for (const sale of queued) {
+        try {
+          await finalizeBill(sale.billId, { items: sale.items, payments: sale.payments });
+          forgetPendingSale(sale.billId);
+        } catch (err) {
+          setPendingSave(sale);
+          const detail = err instanceof Error ? err.message : 'Bill save failed';
+          setError(`Sale not saved for ${sale.billNo}. Press Save again. ${detail}`);
+        }
+      }
+      void listProducts().then(setProducts).catch(() => {});
+    })();
+  }, []);
+
   // ── Keyboard shortcuts ────────────────────────────────────────
+  // Electron delivers F1–F12 over IPC because Windows keeps F10, F11, and F12
+  // for the menu, fullscreen, and DevTools. The DOM listener covers Escape
+  // and a browser preview, where those keys are not taken.
+  const lastShortcut = useRef<{ key: string; at: number }>({ key: '', at: 0 });
+  const runShortcut = (key: string) => {
+    const now = Date.now();
+    // Windows can deliver the same key twice: once from the system hook and
+    // once to the page. One press must bill only once.
+    if (lastShortcut.current.key === key && now - lastShortcut.current.at < 400) return;
+    lastShortcut.current = { key, at: now };
+    if (pickerProduct || editingLine || showHeld) return;
+    if (key === 'F2') { searchRef.current?.focus(); searchRef.current?.select(); }
+    if (key === 'F4') { customerRef.current?.focus(); }
+    if (key === 'F9') void handleHold();
+    if (key === 'F10' || key === 'F12') void handleSaveBill();
+    if (key === 'Escape') { setSearch(''); searchRef.current?.focus(); }
+  };
+  const shortcutRef = useRef(runShortcut);
+  shortcutRef.current = runShortcut;
+
+  useEffect(() => {
+    if (!window.desktop?.onFunctionKey) return;
+    return window.desktop.onFunctionKey((key) => shortcutRef.current(key));
+  }, []);
+
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      // Only when no modal is open
-      if (pickerProduct || editingLine || showHeld) return;
-      if (e.key === 'F2') { e.preventDefault(); searchRef.current?.focus(); searchRef.current?.select(); }
-      if (e.key === 'F4') { e.preventDefault(); customerRef.current?.focus(); }
-      if (e.key === 'F10') { e.preventDefault(); void handleSaveBill(); }
-      if (e.key === 'F9')  { e.preventDefault(); void handleHold(); }
-      if (e.key === 'Escape') { setSearch(''); searchRef.current?.focus(); }
+      const key = ['F2', 'F4', 'F9', 'F10', 'F12', 'Escape'].find((name) => name === e.key || name === e.code);
+      if (!key) return;
+      e.preventDefault();
+      e.stopPropagation();
+      shortcutRef.current(key);
     }
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cart, pickerProduct, editingLine, showHeld, payMode, cashGiven, isSplit, splitPayments]);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
 
   async function loadHeld() {
     try { setHeldBills(await getHeldBills()); } catch { /* ignore */ }
@@ -360,13 +423,14 @@ export default function Billing() {
   const handlePrint = useCallback(async (billId: number) => {
     if (!profileId) return;
     try {
-      const receipt = await getBillReceipt(billId, profileId);
-      const settings = await getSettings();
+      const cached = slipCache.current?.billId === billId ? slipCache.current : null;
+      const receipt = cached?.receipt ?? await getBillReceipt(billId, profileId);
+      const settings = cached ? null : await getSettings();
       const result = await window.desktop.printReceipt({
         lines: receipt.lines,
         tokenLines: receipt.tokenLines,
         profile: receipt.profile,
-        printerName: settings.printerName?.trim() ?? '',
+        printerName: (cached?.printerName ?? settings?.printerName ?? '').trim(),
       });
       if (!result.success) {
         setError(`Print: ${result.error ?? 'failed'}`);
@@ -378,56 +442,186 @@ export default function Billing() {
     }
   }, [profileId]);
 
+  function clearCounter() {
+    setCart([]);
+    setDiscount(0);
+    setCashGiven('');
+    setSplitPayments([]);
+    setSearch('');
+    setCustomer(null);
+    setCustomerQuery('');
+    setCustomerHits([]);
+    setIsSplit(false);
+    setPayMode('CASH');
+    searchRef.current?.focus();
+  }
+
+  function queueSaleSave(sale: PendingSale) {
+    void finalizeBill(sale.billId, { items: sale.items, payments: sale.payments })
+      .then(() => {
+        forgetPendingSale(sale.billId);
+        setPendingSave((current) => (current?.billId === sale.billId ? null : current));
+        void listProducts().then(setProducts).catch(() => {});
+      })
+      .catch((err: unknown) => {
+        setPendingSave(sale);
+        const detail = err instanceof Error ? err.message : 'Bill save failed';
+        setError(`Sale not saved for ${sale.billNo}. Press Save again. ${detail}`);
+      });
+  }
+
   // ── Save bill ─────────────────────────────────────────────────
+  // Reserve the number, send the slip, clear the cart, then write the sale.
   async function handleSaveBill() {
+    if (busyRef.current) return;
     if (cart.length === 0) { setError('Cart is empty'); return; }
     if (!user) return;
+    // Lock before the first await so a second F10 cannot start another bill.
+    busyRef.current = true;
+    setSaving(true);
+    setError('');
     const config = await window.desktop.getConfig();
-    if (!config.counterId) { navigate('/setup'); return; }
+    const stop = (message?: string) => {
+      busyRef.current = false;
+      setSaving(false);
+      if (message) setError(message);
+    };
+    if (!config.counterId) {
+      stop();
+      navigate('/setup');
+      return;
+    }
 
     const payments: PaymentInput[] = isSplit
       ? splitPayments.filter((p) => p.amount > 0)
       : [{ method: payMode, amount: payMode === 'CASH' ? Math.max(total, cashNum) : total }];
 
-    if (payments.length === 0) { setError('Add a payment'); return; }
+    if (payments.length === 0) { stop('Add a payment'); return; }
     const creditAmount = payments.filter((p) => p.method === 'CREDIT').reduce((s, p) => s + p.amount, 0);
     if (creditAmount > 0 && !customer) {
-      setError('Select a customer for a credit sale');
+      stop('Select a customer for a credit sale');
       return;
     }
 
-    setSaving(true);
-    setError('');
+    const qtyByProduct = new Map<number, number>();
+    for (const line of cart) {
+      qtyByProduct.set(line.productId, (qtyByProduct.get(line.productId) ?? 0) + line.qty);
+    }
+    for (const [productId, qty] of qtyByProduct) {
+      const product = products.find((row) => row.id === productId);
+      if (!product) { stop('A product in the cart is no longer available'); return; }
+      if (product.stockQty < qty) {
+        stop(`Insufficient stock for "${product.name}". Available: ${product.stockQty}`);
+        return;
+      }
+    }
+
+    const items = cart.map((l) => ({ productId: l.productId, qty: l.qty, unitPrice: l.unitPrice }));
+    const profile = profiles.find((row) => row.id === profileId);
     try {
-      const result = await createBill({
+      const settings = shopSettings ?? await getSettings();
+      if (!shopSettings) setShopSettings(settings);
+
+      const reserved = await reserveBill({
         counterId: config.counterId,
         shiftId: shift?.id,
         customerId: customer?.id,
-        items: cart.map((l) => ({ productId: l.productId, qty: l.qty, unitPrice: l.unitPrice })),
+        items,
         payments,
         discount: discount || undefined,
       });
-      setLastBill(result);
-      // Clear the counter before the printer runs, so the next customer
-      // can be rung up even while the slip is still coming out.
-      setCart([]);
-      setDiscount(0);
-      setCashGiven('');
-      setSplitPayments([]);
-      setSearch('');
-      setCustomer(null);
-      setCustomerQuery('');
-      setCustomerHits([]);
-      setIsSplit(false);
-      setPayMode('CASH');
+      const sale: PendingSale = { billId: reserved.id, billNo: reserved.billNo, items, payments };
+      rememberPendingSale(sale);
+      setLastBill({
+        id: reserved.id,
+        billNo: reserved.billNo,
+        tokenNo: reserved.tokenNo,
+        total: reserved.total,
+        change: reserved.change,
+      });
+
+      let receipt: RenderedReceipt | null = null;
+      if (profile) {
+        const slipSubtotal = cart.reduce((sum, line) => sum + line.qty * line.unitPrice, 0);
+        receipt = formatReceipt({
+          billNo: reserved.billNo,
+          tokenNo: reserved.tokenNo,
+          createdAt: reserved.createdAt,
+          counterName: reserved.counterName,
+          cashierName: reserved.cashierName,
+          customer: customer ? { name: customer.name, phone: customer.phone } : null,
+          items: cart.map((line) => {
+            const product = products.find((row) => row.id === line.productId);
+            return {
+              name: line.name,
+              unit: line.unit,
+              qty: line.qty,
+              unitPrice: line.unitPrice,
+              subtotal: line.qty * line.unitPrice,
+              mrp: product?.mrp,
+              hsnCode: product?.hsnCode,
+            };
+          }),
+          subtotal: slipSubtotal,
+          discount,
+          total,
+          payments,
+        }, settings, profile);
+        slipCache.current = {
+          billId: reserved.id,
+          receipt,
+          printerName: (settings.printerName ?? '').trim(),
+        };
+      }
+
+      // Unlock the counter before the printer runs. The hidden print window
+      // was taking focus, so F10 and the product buttons stopped receiving input.
+      clearCounter();
+      busyRef.current = false;
       setSaving(false);
-      searchRef.current?.focus();
-      void listProducts().then(setProducts).catch(() => {});
-      await handlePrint(result.id);
+      queueSaleSave(sale);
+
+      if (receipt) {
+        const printedId = reserved.id;
+        void window.desktop.printReceipt({
+          lines: receipt.lines,
+          tokenLines: receipt.tokenLines,
+          profile: receipt.profile,
+          printerName: (settings.printerName ?? '').trim(),
+        }).then((result) => {
+          if (!result.success) {
+            setError(`Print: ${result.error ?? 'failed'}. Use Reprint.`);
+            return;
+          }
+          void markBillPrinted(printedId).catch(() => {});
+        }).catch((err: unknown) => {
+          setError(`Print: ${err instanceof Error ? err.message : 'failed'}. Use Reprint.`);
+        });
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Bill failed');
     } finally {
+      busyRef.current = false;
       setSaving(false);
+    }
+  }
+
+  async function handleRetrySave() {
+    if (!pendingSave || retrying) return;
+    setRetrying(true);
+    try {
+      await finalizeBill(pendingSave.billId, {
+        items: pendingSave.items,
+        payments: pendingSave.payments,
+      });
+      forgetPendingSale(pendingSave.billId);
+      setPendingSave(null);
+      setError('');
+      void listProducts().then(setProducts).catch(() => {});
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Bill save failed');
+    } finally {
+      setRetrying(false);
     }
   }
 
@@ -601,7 +795,7 @@ export default function Billing() {
 
         {/* Keyboard shortcuts hint */}
         <div style={{ marginTop: 8, fontSize: 11, color: 'var(--text-dim)' }}>
-          F2 search &nbsp;·&nbsp; F4 customer &nbsp;·&nbsp; F9 hold &nbsp;·&nbsp; F10 bill &amp; print &nbsp;·&nbsp; Esc clear search
+          F2 search &nbsp;·&nbsp; F4 customer &nbsp;·&nbsp; F9 hold &nbsp;·&nbsp; F10 or F12 bill &amp; print &nbsp;·&nbsp; Esc clear search
           <br />
           Packet items add on one tap. Milk and kg items open the quantity picker.
         </div>
@@ -866,6 +1060,16 @@ export default function Billing() {
 
           {/* Error */}
           {error && <div className="error" style={{ fontSize: 12, marginBottom: 8 }}>{error}</div>}
+          {pendingSave && (
+            <button
+              className="btn btn-sm btn-secondary"
+              style={{ width: '100%', marginBottom: 8 }}
+              onClick={() => { void handleRetrySave(); }}
+              disabled={retrying}
+            >
+              {retrying ? 'Saving…' : `Save again ${pendingSave.billNo}`}
+            </button>
+          )}
 
           {/* Last bill */}
           {lastBill && (
@@ -894,7 +1098,7 @@ export default function Billing() {
               onClick={handleSaveBill}
               disabled={saving || cart.length === 0}
             >
-              {saving ? 'Saving…' : `F10 Bill & Print ₹${total.toFixed(2)}`}
+              {saving ? (profileId ? 'Printing…' : 'Saving…') : `F10 / F12 Bill & Print ₹${total.toFixed(2)}`}
             </button>
           </div>
         </div>

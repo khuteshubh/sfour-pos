@@ -1,12 +1,15 @@
 {
   "name": "@sfour/desktop",
   "version": "1.0.0",
+  "description": "SFOUR POS — Professional billing for every retail business",
+  "author": "SFOUR Technologies",
   "private": true,
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",
     "dev:electron": "concurrently -k \"vite\" \"wait-on tcp:5173 && cross-env NODE_ENV=development electron .\"",
     "build": "tsc -p tsconfig.electron.json && vite build",
+    "prebuild:electron": "node scripts/copy-server.js",
     "build:electron": "electron-builder",
     "preview": "vite preview"
   },
@@ -24,7 +27,7 @@
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.0",
     "cross-env": "^7.0.3",
-    "electron": "^33.2.0",
+    "electron": "33.4.11",
     "electron-builder": "^25.1.8",
     "typescript": "^5.7.2",
     "vite": "^6.0.3",
@@ -33,12 +36,53 @@
   "build": {
     "appId": "com.sfour.app",
     "productName": "SFOUR",
+    "icon": "SFOUR_logo.ico",
     "files": [
       "dist/**/*",
-      "dist-electron/**/*"
+      "dist-electron/**/*",
+      "public/**/*",
+      "SFOUR_logo.ico"
     ],
-    "directories": {
+    "extraResources": [
+      {
+        "from": "server-bundle",
+        "to": "server",
+        "filter": ["**/*"]
+      },
+      {
+        "from": "node-runtime/node.exe",
+        "to": "node.exe"
+      }
+    ],    "directories": {
       "output": "release"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "SFOUR_logo.ico",
+      "signingHashAlgorithms": null,
+      "sign": null
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "SFOUR",
+      "installerIcon": "SFOUR_logo.ico",
+      "uninstallerIcon": "SFOUR_logo.ico",
+      "artifactName": "SFOUR-Setup-${version}.exe"
+    },
+    "portable": {
+      "artifactName": "SFOUR-Portable-${version}.exe"
     }
   }
 }

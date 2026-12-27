@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import sfourLogo from '../../public/SFOUR_logo.png';
 import {
   registerCounter,
   setupBulkCounters,
   listCountersPublic,
+  initSetup,
+  getSetupStatus,
   type Counter,
 } from '../api/endpoints';
 import { setApiBaseUrl } from '../api/client';
@@ -25,6 +28,72 @@ const BIZ_OPTIONS: { value: BusinessType; label: string; desc: string; icon: str
   { value: 'SUPERMARKET', label: 'Supermarket',         desc: 'Barcode scanning, MRP, GST invoicing', icon: '🏪' },
 ];
 
+// ── Server readiness gate ─────────────────────────────────────────
+// Shows a "Server starting…" indicator while the embedded server is
+// still booting. Polls /health every 2 seconds until it responds.
+function ServerReadyGate({ serverAddress }: { serverAddress: string }) {
+  const [status, setStatus] = useState<'checking' | 'ready' | 'slow'>('checking');
+
+  useEffect(() => {
+    let tries = 0;
+    const check = async () => {
+      try {
+        const url = serverAddress.replace(/\/$/, '');
+        const res = await fetch(`${url}/health`, { signal: AbortSignal.timeout(2000) });
+        if (res.ok) { setStatus('ready'); return; }
+      } catch { /* not ready yet */ }
+      tries++;
+      if (tries >= 5) setStatus('slow');
+      setTimeout(() => void check(), 2000);
+    };
+    void check();
+  }, [serverAddress]);
+
+  if (status === 'ready') {
+    return (
+      <div style={{
+        display: 'flex', alignItems: 'center', gap: 8,
+        padding: '8px 12px', marginBottom: 14,
+        background: 'rgba(46,160,67,0.1)',
+        border: '1px solid rgba(46,160,67,0.4)',
+        borderRadius: 8, fontSize: 13, color: 'var(--accent)',
+      }}>
+        ✓ Server is running — ready to create account
+      </div>
+    );
+  }
+
+  if (status === 'slow') {
+    return (
+      <div style={{
+        padding: '8px 12px', marginBottom: 14,
+        background: 'rgba(209,36,47,0.08)',
+        border: '1px solid rgba(209,36,47,0.3)',
+        borderRadius: 8, fontSize: 13, color: 'var(--danger)',
+      }}>
+        ⚠ Server is taking longer than expected. Please wait…
+        <br />
+        <span style={{ fontSize: 11, color: 'var(--text-dim)', marginTop: 4, display: 'block' }}>
+          If this persists, restart the app and try again.
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{
+      display: 'flex', alignItems: 'center', gap: 8,
+      padding: '8px 12px', marginBottom: 14,
+      background: 'var(--surface-2)',
+      border: '1px solid var(--border)',
+      borderRadius: 8, fontSize: 13, color: 'var(--text-dim)',
+    }}>
+      <span style={{ animation: 'spin 1s linear infinite', display: 'inline-block' }}>↻</span>
+      Server starting… please wait (usually takes 3–5 seconds)
+    </div>
+  );
+}
+
 // ── Step progress dots ────────────────────────────────────────────
 function StepDots({ total, current }: { total: number; current: number }) {
   return (
@@ -44,7 +113,7 @@ export default function Wizard() {
   const navigate = useNavigate();
   const { setType: setBizType } = useBusiness();
 
-  const TOTAL_STEPS = 5;
+  const TOTAL_STEPS = 6;  // 0=Welcome 1=BizType 2=Shop 3=Counters 4=Account 5=Done
   const [step, setStep] = useState(0);
 
   // Step 2 — business type
@@ -56,6 +125,12 @@ export default function Wizard() {
   const [shopPhone, setShopPhone] = useState('');
   const [shopAddress, setShopAddress] = useState('');
   const [shopGstin, setShopGstin] = useState('');
+
+  // Step 4b — owner account (only on main PC, only if no users exist yet)
+  const [ownerUsername, setOwnerUsername] = useState('owner');
+  const [ownerPassword, setOwnerPassword] = useState('');
+  const [ownerPasswordConfirm, setOwnerPasswordConfirm] = useState('');
+  const [needsAccount, setNeedsAccount] = useState(true); // true until checked
 
   // Step 4 — counter setup
   const [serverAddress, setServerAddress] = useState('http://localhost:4000');
@@ -147,37 +222,62 @@ export default function Wizard() {
       let assignedCounter: Counter;
 
       if (setupMode === 'main') {
-        // Create all counters
+        // 1. Create all counters
         const created = await setupBulkCounters(counters);
-        // Bind this PC to the first counter. If that counter already exists,
-        // the server returns it instead of failing the setup.
         assignedCounter = await registerCounter(pcIdentifier, counters[0].name);
         if (!assignedCounter?.id) assignedCounter = created[0];
+
+        // 2. Create owner account + seed settings via /api/setup/init
+        if (needsAccount) {
+          // Retry once after 3 seconds in case server just started
+          const tryInit = async () => {
+            try {
+              await initSetup({
+                username: ownerUsername,
+                password: ownerPassword,
+                shopName,
+                businessType: bizType,
+                shopPhone,
+                shopAddress,
+                shopGstin,
+              });
+            } catch (e) {
+              const msg = e instanceof Error ? e.message : '';
+              if (msg.toLowerCase().includes('network') || msg.toLowerCase().includes('failed')) {
+                // Wait 3 seconds and retry once
+                await new Promise(r => setTimeout(r, 3000));
+                await initSetup({
+                  username: ownerUsername,
+                  password: ownerPassword,
+                  shopName,
+                  businessType: bizType,
+                  shopPhone,
+                  shopAddress,
+                  shopGstin,
+                });
+              } else {
+                throw e;
+              }
+            }
+          };
+          await tryInit();
+        }
       } else {
-        // Join mode: register this PC to the selected existing counter
         const selected = existingCounters.find((c) => c.id === Number(selectedCounterId));
         if (!selected) { setError('Select a counter'); setLoading(false); return; }
         assignedCounter = await registerCounter(pcIdentifier, selected.name);
       }
 
-      // Save local config
+      // Save local config — isMainPc tells Electron whether to start the server
       await window.desktop.saveConfig({
         counterId: assignedCounter.id,
         counterName: assignedCounter.name,
         apiBaseUrl: serverAddress,
         setupDone: true,
-        // Store wizard shop details to be flushed to server after first login
-        pendingShopName: shopName,
-        pendingShopPhone: shopPhone,
-        pendingShopAddress: shopAddress,
-        pendingShopGstin: shopGstin,
-        pendingBusinessType: bizType,
-      });
+        isMainPc: setupMode === 'main',
+      } as Parameters<typeof window.desktop.saveConfig>[0]);
 
-      // Update the business store
       setBizType(bizType);
-
-      // Move to final step
       next();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Setup failed. Check server connection.');
@@ -193,7 +293,13 @@ export default function Wizard() {
         <div className="wizard-card">
           <StepDots total={TOTAL_STEPS} current={0} />
           <div style={{ textAlign: 'center', padding: '20px 0' }}>
-            <div style={{ fontSize: 64, marginBottom: 16 }}>🏪</div>
+            <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'center' }}>
+              <img
+                src={sfourLogo}
+                alt="SFOUR"
+                style={{ width: 80, height: 80, objectFit: 'contain' }}
+              />
+            </div>
             <div className="wizard-title">Welcome to SFOUR</div>
             <div className="wizard-sub">
               Professional billing for every retail business.
@@ -448,8 +554,79 @@ export default function Wizard() {
     );
   }
 
-  // Step 4 — Confirm + finish
+  // Step 4 — Create owner account (main PC only)
   if (step === 4) {
+    // Skip this step for counter-only PCs (they don't need an account)
+    if (setupMode === 'join') {
+      void completeSetup();
+      return <div className="wizard-wrap"><div className="wizard-card"><p className="muted">Joining counter…</p></div></div>;
+    }
+    return (
+      <div className="wizard-wrap">
+        <div className="wizard-card">
+          <StepDots total={TOTAL_STEPS} current={4} />
+          <div className="wizard-title">Create your owner account</div>
+          <div className="wizard-sub">
+            This is the master login for your shop. Keep this password safe.
+            You can create cashier accounts after setup.
+          </div>
+
+          {/* Server status indicator */}
+          <ServerReadyGate serverAddress={serverAddress} />
+
+          {error && <div className="error">{error}</div>}
+
+          <div className="field">
+            <label>Username</label>
+            <input
+              value={ownerUsername}
+              onChange={(e) => setOwnerUsername(e.target.value)}
+              placeholder="e.g. owner"
+              autoFocus
+            />
+          </div>
+          <div className="field">
+            <label>Password</label>
+            <input
+              type="password"
+              value={ownerPassword}
+              onChange={(e) => setOwnerPassword(e.target.value)}
+              placeholder="Minimum 4 characters"
+            />
+          </div>
+          <div className="field">
+            <label>Confirm password</label>
+            <input
+              type="password"
+              value={ownerPasswordConfirm}
+              onChange={(e) => setOwnerPasswordConfirm(e.target.value)}
+              placeholder="Re-enter password"
+            />
+          </div>
+
+          <div className="wizard-nav">
+            <button className="btn btn-sm btn-secondary" onClick={back}>← Back</button>
+            <button
+              className="btn btn-sm"
+              disabled={loading}
+              onClick={() => {
+                setError('');
+                if (!ownerUsername.trim()) { setError('Username is required'); return; }
+                if (ownerPassword.length < 4) { setError('Password must be at least 4 characters'); return; }
+                if (ownerPassword !== ownerPasswordConfirm) { setError('Passwords do not match'); return; }
+                void completeSetup();
+              }}
+            >
+              {loading ? 'Creating account…' : '✓ Finish Setup'}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Step 5 — Confirm + finish (kept as summary before account creation for join mode, or success screen)
+  if (step === 5) {
     const selectedCounter =
       setupMode === 'join'
         ? existingCounters.find((c) => c.id === Number(selectedCounterId))
@@ -458,7 +635,7 @@ export default function Wizard() {
     return (
       <div className="wizard-wrap">
         <div className="wizard-card">
-          <StepDots total={TOTAL_STEPS} current={4} />
+          <StepDots total={TOTAL_STEPS} current={5} />
           <div className="wizard-title">Almost done!</div>
           <div className="wizard-sub">Review your setup and click Finish.</div>
 
@@ -516,11 +693,11 @@ export default function Wizard() {
     );
   }
 
-  // Step 5 — Success
+  // Step 6 — Success
   return (
     <div className="wizard-wrap">
       <div className="wizard-card" style={{ textAlign: 'center' }}>
-        <StepDots total={TOTAL_STEPS} current={5} />
+        <StepDots total={TOTAL_STEPS} current={6} />
         <div className="wizard-success-icon">🎉</div>
         <div className="wizard-title">Setup complete!</div>
         <div className="wizard-sub" style={{ marginBottom: 24 }}>

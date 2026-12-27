@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { getDashboardReport, verifyCounterTotals, type DashboardReport, type VerifyResult } from '../api/endpoints';
+import { getDashboardReport, type DashboardReport } from '../api/endpoints';
 import { ListPager, usePagedList } from '../components/ListPager';
 
 function fmt(n: number) {
@@ -24,7 +24,6 @@ function KpiCard({ label, value, sub }: { label: string; value: string; sub?: st
 
 export default function Dashboard() {
   const [data, setData] = useState<DashboardReport | null>(null);
-  const [verify, setVerify] = useState<VerifyResult | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [lastRefresh, setLastRefresh] = useState('');
@@ -34,12 +33,8 @@ export default function Dashboard() {
     setError('');
     try {
       const today = new Date().toISOString().slice(0, 10);
-      const [d, v] = await Promise.all([
-        getDashboardReport(today),
-        verifyCounterTotals(),
-      ]);
+      const d = await getDashboardReport(today);
       setData(d);
-      setVerify(v);
       setLastRefresh(new Date().toLocaleTimeString());
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load');
@@ -69,7 +64,9 @@ export default function Dashboard() {
         <div>
           <h2>Dashboard</h2>
           <div className="muted" style={{ fontSize: 12 }}>
-            Today — {data?.date} &nbsp;·&nbsp; Last updated {lastRefresh}
+            Today — {data?.date}
+            &nbsp;·&nbsp; {data?.allCounters ? 'All counters' : `${data?.counterName ?? 'This counter'} only`}
+            &nbsp;·&nbsp; Last updated {lastRefresh}
           </div>
         </div>
         <button className="btn btn-sm btn-secondary" onClick={load} disabled={loading}>
@@ -83,15 +80,18 @@ export default function Dashboard() {
         <>
           {/* ── Top KPIs ──────────────────────────────────── */}
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 20 }}>
-            <KpiCard label="Today's Sales" value={fmt(data.totalSales)} sub={`${data.billCount} bills`} />
+            <KpiCard
+              label={data.allCounters ? "Today's sales" : `${data.counterName} sales`}
+              value={fmt(data.totalSales)}
+              sub={`${data.billCount} bills${data.billCount > 0 ? (data.verified ? ' · verified' : ' · check bills') : ''}`}
+            />
             <KpiCard label="Avg Bill" value={fmt(data.avgBill)} />
             <KpiCard label="Cash" value={fmt(data.payments.CASH)} />
             <KpiCard label="UPI" value={fmt(data.payments.UPI)} />
             <KpiCard label="Credit" value={fmt(data.payments.CREDIT)} />
           </div>
 
-          {/* ── Counter breakdown ─────────────────────────── */}
-          {data.counters.length > 0 && (
+          {data.allCounters && data.counters.length > 0 && (
             <div style={{ marginBottom: 20 }}>
               <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 10, color: 'var(--text-dim)' }}>
                 COUNTER BREAKDOWN
@@ -110,19 +110,12 @@ export default function Dashboard() {
                     </div>
                     <div style={{ fontSize: 18, fontWeight: 700 }}>{fmt(c.total)}</div>
                     <div className="muted">{c.billCount} bills</div>
-                    {/* Verification badge */}
-                    {verify && (() => {
-                      const vc = verify.counters.find((x) => x.counterId === c.counterId);
-                      return vc ? (
-                        <span
-                          className={`pill ${vc.match ? 'pill-in' : 'pill-low'}`}
-                          style={{ marginTop: 6, display: 'inline-block' }}
-                          title={vc.match ? 'Sum of all bills matches counter total' : `Mismatch: sum ${vc.sumOfBills} vs report ${vc.reportTotal}`}
-                        >
-                          {vc.match ? '✓ Verified' : '✗ Mismatch'}
-                        </span>
-                      ) : null;
-                    })()}
+                    <span
+                      className={`pill ${c.match ? 'pill-in' : 'pill-low'}`}
+                      style={{ marginTop: 6, display: 'inline-block' }}
+                    >
+                      {c.match ? '✓ Verified' : '✗ Mismatch'}
+                    </span>
                   </div>
                 ))}
               </div>

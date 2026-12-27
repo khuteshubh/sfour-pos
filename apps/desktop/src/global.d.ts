@@ -4,7 +4,7 @@ export interface LocalConfig {
   apiBaseUrl?: string;
   setupDone?: boolean;
   printerName?: string;
-  // Pending shop details from wizard — applied to server after first login
+  isMainPc?: boolean;        // true = this PC runs the server
   pendingShopName?: string;
   pendingShopPhone?: string;
   pendingShopAddress?: string;
@@ -35,6 +35,8 @@ declare global {
       getConfig: () => Promise<LocalConfig>;
       saveConfig: (cfg: LocalConfig) => Promise<LocalConfig>;
       printReceipt: (opts: PrintOptions) => Promise<{ success: boolean; fallback?: boolean; warning?: string; error?: string }>;
+      onPrintFailed: (cb: (message: string) => void) => () => void;
+      onFunctionKey: (cb: (key: string) => void) => () => void;
       exportPDF: (html: string, filename: string) => Promise<{ success: boolean; cancelled?: boolean; path?: string; error?: string }>;
       saveFile: (filename: string, buffer: ArrayBuffer) => Promise<{ success: boolean; cancelled?: boolean; path?: string; error?: string }>;
     };

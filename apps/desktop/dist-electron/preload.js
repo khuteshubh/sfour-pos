@@ -7,6 +7,16 @@ electron_1.contextBridge.exposeInMainWorld('desktop', {
     getConfig: () => electron_1.ipcRenderer.invoke('app:getConfig'),
     saveConfig: (cfg) => electron_1.ipcRenderer.invoke('app:saveConfig', cfg),
     printReceipt: (opts) => electron_1.ipcRenderer.invoke('print:receipt', opts),
+    onPrintFailed: (cb) => {
+        const listener = (_event, message) => cb(message);
+        electron_1.ipcRenderer.on('print:failed', listener);
+        return () => electron_1.ipcRenderer.removeListener('print:failed', listener);
+    },
+    onFunctionKey: (cb) => {
+        const listener = (_event, key) => cb(key);
+        electron_1.ipcRenderer.on('app:function-key', listener);
+        return () => electron_1.ipcRenderer.removeListener('app:function-key', listener);
+    },
     exportPDF: (html, filename) => electron_1.ipcRenderer.invoke('report:exportPDF', html, filename),
     saveFile: (filename, buffer) => electron_1.ipcRenderer.invoke('dialog:saveFile', filename, buffer),
 });

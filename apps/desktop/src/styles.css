@@ -409,10 +409,15 @@ body {
 }
 
 .sidebar .nav-icon {
-  font-size: 16px;
+  font-size: 18px;
   flex-shrink: 0;
-  width: 20px;
+  width: 22px;
   text-align: center;
+  display: inline-block;
+  font-style: normal;
+  line-height: 1;
+  color: inherit;
+  font-family: 'Segoe UI Symbol', 'Arial Unicode MS', 'Segoe UI', sans-serif;
 }
 
 /* Sidebar toggle button in topbar */
@@ -1278,4 +1283,10 @@ tbody tr:hover {
 
 .wizard-summary-row:last-child {
   border-bottom: none;
+}
+
+/* ── Spinner animation ───────────────────────────────────────────── */
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
 }

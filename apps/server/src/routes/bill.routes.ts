@@ -6,6 +6,9 @@ import { prisma } from '../utils/prisma';
 import { sendSuccess, sendError } from '../utils/response';
 import {
   createBill,
+  openBill,
+  reserveBill,
+  finalizeBill,
   getBillForPrint,
   holdBill,
   cancelBill,
@@ -89,6 +92,97 @@ billRouter.get(
       return sendSuccess(res, receipt);
     } catch (err) {
       return sendError(res, err instanceof Error ? err.message : 'Receipt failed');
+    }
+  }
+);
+
+// ── POST /api/bills/reserve ── next bill number only, before the slip is sent ──
+billRouter.post(
+  '/reserve',
+  [
+    body('counterId').isInt({ min: 1 }),
+    body('items').isArray({ min: 1 }),
+    body('items.*.productId').isInt({ min: 1 }),
+    body('items.*.qty').isFloat({ gt: 0 }),
+    body('items.*.unitPrice').isFloat({ min: 0 }),
+    body('payments').isArray({ min: 1 }),
+    body('payments.*.method').isIn(['CASH', 'UPI', 'CREDIT']),
+    body('payments.*.amount').isFloat({ gt: 0 }),
+    body('discount').optional().isFloat({ min: 0 }),
+    body('customerId').optional().isInt({ min: 1 }),
+    body('shiftId').optional().isInt({ min: 1 }),
+    body('note').optional().isString(),
+  ],
+  validate,
+  async (req: Request, res: Response) => {
+    try {
+      const result = await reserveBill({
+        ...req.body,
+        userId: req.user!.sub,
+      });
+      return sendSuccess(res, result, 'Bill reserved', 201);
+    } catch (err) {
+      return sendError(res, err instanceof Error ? err.message : 'Bill creation failed');
+    }
+  }
+);
+
+// ── POST /api/bills/open ── bill number + slip, before stock is written ──
+billRouter.post(
+  '/open',
+  [
+    body('counterId').isInt({ min: 1 }),
+    body('items').isArray({ min: 1 }),
+    body('items.*.productId').isInt({ min: 1 }),
+    body('items.*.qty').isFloat({ gt: 0 }),
+    body('items.*.unitPrice').isFloat({ min: 0 }),
+    body('payments').isArray({ min: 1 }),
+    body('payments.*.method').isIn(['CASH', 'UPI', 'CREDIT']),
+    body('payments.*.amount').isFloat({ gt: 0 }),
+    body('discount').optional().isFloat({ min: 0 }),
+    body('customerId').optional().isInt({ min: 1 }),
+    body('shiftId').optional().isInt({ min: 1 }),
+    body('profileId').optional().isInt({ min: 1 }),
+    body('note').optional().isString(),
+  ],
+  validate,
+  async (req: Request, res: Response) => {
+    try {
+      const result = await openBill({
+        ...req.body,
+        userId: req.user!.sub,
+      });
+      return sendSuccess(res, result, 'Bill opened', 201);
+    } catch (err) {
+      return sendError(res, err instanceof Error ? err.message : 'Bill creation failed');
+    }
+  }
+);
+
+// ── POST /api/bills/:id/finalize ── stock and payment after the slip is sent ──
+billRouter.post(
+  '/:id/finalize',
+  [
+    param('id').isInt({ min: 1 }),
+    body('items').isArray({ min: 1 }),
+    body('items.*.productId').isInt({ min: 1 }),
+    body('items.*.qty').isFloat({ gt: 0 }),
+    body('items.*.unitPrice').isFloat({ min: 0 }),
+    body('payments').isArray({ min: 1 }),
+    body('payments.*.method').isIn(['CASH', 'UPI', 'CREDIT']),
+    body('payments.*.amount').isFloat({ gt: 0 }),
+  ],
+  validate,
+  async (req: Request, res: Response) => {
+    try {
+      const result = await finalizeBill(parseInt(String(req.params.id)), {
+        items: req.body.items,
+        payments: req.body.payments,
+        userId: req.user!.sub,
+      });
+      return sendSuccess(res, result, 'Bill saved');
+    } catch (err) {
+      return sendError(res, err instanceof Error ? err.message : 'Bill save failed');
     }
   }
 );

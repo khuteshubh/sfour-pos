@@ -45,6 +45,16 @@ contextBridge.exposeInMainWorld('desktop', {
     ipcRenderer.invoke('app:saveConfig', cfg),
   printReceipt: (opts: PrintOptions): Promise<PrintResult> =>
     ipcRenderer.invoke('print:receipt', opts),
+  onPrintFailed: (cb: (message: string) => void): (() => void) => {
+    const listener = (_event: unknown, message: string) => cb(message);
+    ipcRenderer.on('print:failed', listener);
+    return () => ipcRenderer.removeListener('print:failed', listener);
+  },
+  onFunctionKey: (cb: (key: string) => void): (() => void) => {
+    const listener = (_event: unknown, key: string) => cb(key);
+    ipcRenderer.on('app:function-key', listener);
+    return () => ipcRenderer.removeListener('app:function-key', listener);
+  },
   exportPDF: (html: string, filename: string): Promise<{ success: boolean; cancelled?: boolean; path?: string; error?: string }> =>
     ipcRenderer.invoke('report:exportPDF', html, filename),
   saveFile: (filename: string, buffer: ArrayBuffer): Promise<{ success: boolean; cancelled?: boolean; path?: string; error?: string }> =>

@@ -375,6 +375,18 @@ export interface BillResult {
   change: number;
 }
 
+export interface OpenBillResult extends BillResult {
+  receipt: RenderedReceipt | null;
+  receiptError?: string;
+  printerName: string;
+}
+
+export interface ReservedBill extends BillResult {
+  counterName: string;
+  cashierName: string;
+  createdAt: string;
+}
+
 export interface BillItemInput {
   productId: number;
   qty: number;
@@ -441,6 +453,35 @@ export function createBill(data: {
   note?: string;
 }) {
   return unwrap<BillResult>(api.post('/api/bills', data));
+}
+export function reserveBill(data: {
+  counterId: number;
+  shiftId?: number;
+  customerId?: number;
+  items: BillItemInput[];
+  payments: PaymentInput[];
+  discount?: number;
+  note?: string;
+}) {
+  return unwrap<ReservedBill>(api.post('/api/bills/reserve', data));
+}
+export function openBill(data: {
+  counterId: number;
+  shiftId?: number;
+  customerId?: number;
+  items: BillItemInput[];
+  payments: PaymentInput[];
+  discount?: number;
+  note?: string;
+  profileId?: number;
+}) {
+  return unwrap<OpenBillResult>(api.post('/api/bills/open', data));
+}
+export function finalizeBill(id: number, data: {
+  items: BillItemInput[];
+  payments: PaymentInput[];
+}) {
+  return unwrap<BillResult>(api.post(`/api/bills/${id}/finalize`, data));
 }
 export function holdBill(data: {
   counterId: number;
@@ -545,13 +586,17 @@ export interface StockReportData {
 
 export interface DashboardReport {
   date: string;
+  counterId: number | null;
+  counterName: string;
+  allCounters: boolean;
   totalSales: number;
   billCount: number;
   avgBill: number;
-  counters: CounterBreakdown[];
+  counters: Array<CounterBreakdown & { match: boolean }>;
   payments: { CASH: number; UPI: number; CREDIT: number };
   topProducts: Array<{ productId: number; name: string; qtyTotal: number; revenue: number }>;
   lowStock: Array<{ id: number; name: string; unit: string; stockQty: number; lowStockAt: number }>;
+  verified: boolean;
 }
 
 export interface VerifyResult {
@@ -715,4 +760,25 @@ export function listCountersPublic() {
 /** Save shop/wizard settings — called after owner login on wizard final step */
 export function saveWizardSettings(settings: Record<string, string>) {
   return unwrap<Record<string, string>>(api.put('/api/settings', settings));
+}
+
+// ── First-launch setup (no auth) ──────────────────────────────────
+export function getSetupStatus() {
+  return unwrap<{ setupDone: boolean; requiresInit: boolean }>(
+    api.get('/api/setup/status')
+  );
+}
+
+export function initSetup(data: {
+  username: string;
+  password: string;
+  shopName: string;
+  businessType: string;
+  shopPhone?: string;
+  shopAddress?: string;
+  shopGstin?: string;
+}) {
+  return unwrap<{ userId: number; username: string }>(
+    api.post('/api/setup/init', data)
+  );
 }

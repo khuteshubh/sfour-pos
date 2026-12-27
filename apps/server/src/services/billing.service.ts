@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../utils/prisma';
 import { recordStockMovement } from './stock.service';
 import { writeAuditLog } from './audit.service';
+import { renderReceiptDraft, type RenderedReceipt } from './receipt.service';
 
 export interface BillItemInput {
   productId: number;
@@ -34,16 +35,34 @@ export interface BillResult {
   change: number;
 }
 
+export interface OpenBillResult extends BillResult {
+  receipt: RenderedReceipt | null;
+  receiptError?: string;
+  printerName: string;
+}
+
+export interface ReservedBill extends BillResult {
+  counterName: string;
+  cashierName: string;
+  createdAt: Date;
+}
+
+function billTotals(items: BillItemInput[], payments: PaymentInput[], discount: number) {
+  const subtotal = items.reduce((s, i) => s + i.qty * i.unitPrice, 0);
+  const total = Math.max(0, subtotal - discount);
+  const totalPaid = payments.reduce((s, p) => s + p.amount, 0);
+  const change = Math.max(0, totalPaid - total);
+  const creditAmount = payments
+    .filter((p) => p.method === 'CREDIT')
+    .reduce((s, p) => s + p.amount, 0);
+  return { subtotal, total, change, creditAmount };
+}
+
 /**
- * Creates a complete bill atomically:
- * 1. Atomically increments counter's lastBillSeq and lastTokenSeq
- * 2. Creates Bill + BillItems
- * 3. Deducts stock for each item via recordStockMovement (type=SALE)
- * 4. Records Payment rows
- * 5. If any payment is CREDIT, increments customer balance
- * 6. Writes audit log
+ * Takes the next bill number and stores a pending shell. Items, stock, and
+ * payments are written later by finalizeBill, after the slip has been sent.
  */
-export async function createBill(params: CreateBillParams): Promise<BillResult> {
+export async function reserveBill(params: CreateBillParams): Promise<ReservedBill> {
   const {
     counterId,
     userId,
@@ -55,20 +74,16 @@ export async function createBill(params: CreateBillParams): Promise<BillResult> 
     note,
   } = params;
 
-  const subtotal = items.reduce((s, i) => s + i.qty * i.unitPrice, 0);
-  const total = Math.max(0, subtotal - discount);
-  const totalPaid = payments.reduce((s, p) => s + p.amount, 0);
-  const change = Math.max(0, totalPaid - total);
-  const creditAmount = payments
-    .filter((p) => p.method === 'CREDIT')
-    .reduce((s, p) => s + p.amount, 0);
-
+  const { subtotal, total, change, creditAmount } = billTotals(items, payments, discount);
   if (creditAmount > 0 && !customerId) {
     throw new Error('Select a customer for a credit sale');
   }
+  if (items.length === 0) throw new Error('Cart is empty');
 
-  const result = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
-    // 1. Atomically increment bill and token sequences on the counter
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { name: true } });
+  if (!user) throw new Error('Cashier not found');
+
+  const reserved = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
     const counter = await tx.counter.update({
       where: { id: counterId },
       data: {
@@ -76,11 +91,8 @@ export async function createBill(params: CreateBillParams): Promise<BillResult> 
         lastTokenSeq: { increment: 1 },
       },
     });
-
     const billNo = `${counter.billPrefix}${counter.id}-${String(counter.lastBillSeq).padStart(4, '0')}`;
     const tokenNo = counter.lastTokenSeq;
-
-    // 2. Create the bill
     const bill = await tx.bill.create({
       data: {
         billNo,
@@ -92,12 +104,127 @@ export async function createBill(params: CreateBillParams): Promise<BillResult> 
         subtotal,
         discount,
         total,
-        status: 'ACTIVE',
+        status: 'PENDING',
         note,
       },
     });
+    return { bill, tokenNo, counterName: counter.name };
+  });
 
-    // 3. Create bill items + deduct stock for each
+  return {
+    id: reserved.bill.id,
+    billNo: reserved.bill.billNo,
+    tokenNo: reserved.tokenNo,
+    total,
+    change,
+    counterName: reserved.counterName,
+    cashierName: user.name,
+    createdAt: reserved.bill.createdAt,
+  };
+}
+
+/**
+ * Reserves a bill number and builds the slip on the server.
+ * The counter builds its own slip and uses reserveBill instead.
+ */
+export async function openBill(params: CreateBillParams & { profileId?: number }): Promise<OpenBillResult> {
+  const { items, payments, discount = 0, customerId, profileId } = params;
+  const { subtotal, total } = billTotals(items, payments, discount);
+  const reserved = await reserveBill(params);
+
+  const productIds = [...new Set(items.map((item) => item.productId))];
+  const [products, customer, printer] = await Promise.all([
+    prisma.product.findMany({
+      where: { id: { in: productIds } },
+      select: { id: true, name: true, printName: true, unit: true },
+    }),
+    customerId
+      ? prisma.customer.findUnique({ where: { id: customerId }, select: { name: true, phone: true } })
+      : Promise.resolve(null),
+    prisma.setting.findUnique({ where: { key: 'printerName' } }),
+  ]);
+  const byId = new Map(products.map((product) => [product.id, product]));
+
+  let receipt: RenderedReceipt | null = null;
+  let receiptError: string | undefined;
+  if (profileId) {
+    try {
+      receipt = await renderReceiptDraft({
+        billNo: reserved.billNo,
+        tokenNo: reserved.tokenNo,
+        createdAt: reserved.createdAt,
+        counterName: reserved.counterName,
+        cashierName: reserved.cashierName,
+        customer,
+        items: items.map((item) => {
+          const product = byId.get(item.productId);
+          return {
+            name: product?.printName ?? product?.name ?? 'Item',
+            unit: product?.unit ?? '',
+            qty: item.qty,
+            unitPrice: item.unitPrice,
+            subtotal: item.qty * item.unitPrice,
+          };
+        }),
+        subtotal,
+        discount,
+        total,
+        payments: payments.map((payment) => ({ method: payment.method, amount: payment.amount })),
+      }, profileId);
+    } catch (err) {
+      receiptError = err instanceof Error ? err.message : 'The slip could not be prepared.';
+    }
+  }
+
+  return {
+    id: reserved.id,
+    billNo: reserved.billNo,
+    tokenNo: reserved.tokenNo,
+    total: reserved.total,
+    change: reserved.change,
+    receipt,
+    receiptError,
+    printerName: printer?.value ?? '',
+  };
+}
+
+/**
+ * Writes items, stock, payments, and the shift total for a bill number
+ * that was already printed. A second call for the same bill does nothing.
+ */
+export async function finalizeBill(
+  billId: number,
+  params: { items: BillItemInput[]; payments: PaymentInput[]; userId: number }
+): Promise<BillResult> {
+  const { items, payments, userId } = params;
+
+  const result = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    const bill = await tx.bill.findUnique({
+      where: { id: billId },
+      include: { payments: true },
+    });
+    if (!bill) throw new Error('Bill not found');
+    if (bill.status === 'ACTIVE') {
+      const totalPaid = bill.payments.reduce((sum, payment) => sum + payment.amount, 0);
+      return {
+        bill,
+        tokenNo: bill.tokenNo ?? 0,
+        change: Math.max(0, totalPaid - bill.total),
+        alreadySaved: true,
+      };
+    }
+    if (bill.status !== 'PENDING') {
+      throw new Error(`Cannot save bill with status ${bill.status}`);
+    }
+
+    const { subtotal, total, creditAmount, change } = billTotals(items, payments, bill.discount);
+    if (Math.abs(subtotal - bill.subtotal) > 0.05 || Math.abs(total - bill.total) > 0.05) {
+      throw new Error('Bill items do not match the printed slip');
+    }
+    if (creditAmount > 0 && !bill.customerId) {
+      throw new Error('Select a customer for a credit sale');
+    }
+
     for (const item of items) {
       const subtotalItem = item.qty * item.unitPrice;
       await tx.billItem.create({
@@ -109,62 +236,71 @@ export async function createBill(params: CreateBillParams): Promise<BillResult> 
           subtotal: subtotalItem,
         },
       });
-
       await recordStockMovement(
         {
           productId: item.productId,
           type: 'SALE',
-          qtyChange: -item.qty, // negative = stock goes out
+          qtyChange: -item.qty,
           refType: 'Bill',
           refId: bill.id,
-          note: `Bill ${billNo}`,
+          note: `Bill ${bill.billNo}`,
           userId,
         },
         tx
       );
     }
 
-    // 4. Record payments
     for (const payment of payments) {
       await tx.payment.create({
         data: { billId: bill.id, method: payment.method, amount: payment.amount },
       });
     }
 
-    // 5. If credit payment, increase customer balance
-    if (customerId && creditAmount > 0) {
+    if (bill.customerId && creditAmount > 0) {
       await tx.customer.update({
-        where: { id: customerId },
+        where: { id: bill.customerId },
         data: { balance: { increment: creditAmount } },
       });
     }
 
-    // 6. Update shift totalSales if linked
-    if (shiftId) {
+    if (bill.shiftId) {
       await tx.shift.update({
-        where: { id: shiftId },
-        data: { totalSales: { increment: total } },
+        where: { id: bill.shiftId },
+        data: { totalSales: { increment: bill.total } },
       });
     }
 
-    return { bill, tokenNo, change };
+    await tx.bill.update({ where: { id: bill.id }, data: { status: 'ACTIVE' } });
+    return { bill, tokenNo: bill.tokenNo ?? 0, change, alreadySaved: false };
   });
 
-  await writeAuditLog({
-    userId,
-    action: 'CREATE_BILL',
-    entity: 'Bill',
-    entityId: result.bill.id,
-    meta: { billNo: result.bill.billNo, total, itemCount: items.length },
-  });
+  if (!result.alreadySaved) {
+    await writeAuditLog({
+      userId,
+      action: 'CREATE_BILL',
+      entity: 'Bill',
+      entityId: result.bill.id,
+      meta: { billNo: result.bill.billNo, total: result.bill.total, itemCount: items.length },
+    });
+  }
 
   return {
     id: result.bill.id,
     billNo: result.bill.billNo,
     tokenNo: result.tokenNo,
-    total,
+    total: result.bill.total,
     change: result.change,
   };
+}
+
+/** Saves a bill completely. The counter prints first, then calls finalizeBill. */
+export async function createBill(params: CreateBillParams): Promise<BillResult> {
+  const reserved = await reserveBill(params);
+  return finalizeBill(reserved.id, {
+    items: params.items,
+    payments: params.payments,
+    userId: params.userId,
+  });
 }
 
 /**

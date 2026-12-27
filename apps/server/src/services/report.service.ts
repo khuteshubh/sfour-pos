@@ -99,13 +99,17 @@ export interface StockReportRow {
 
 export interface DashboardReport {
   date: string;
+  counterId: number | null;
+  counterName: string;
+  allCounters: boolean;
   totalSales: number;
   billCount: number;
   avgBill: number;
-  counters: Array<{ counterId: number; counterName: string; total: number; billCount: number }>;
+  counters: Array<{ counterId: number; counterName: string; total: number; billCount: number; match: boolean }>;
   payments: { CASH: number; UPI: number; CREDIT: number };
   topProducts: Array<{ productId: number; name: string; qtyTotal: number; revenue: number }>;
   lowStock: Array<{ id: number; name: string; unit: string; stockQty: number; lowStockAt: number }>;
+  verified: boolean;
 }
 
 // ── summary ───────────────────────────────────────────────────────
@@ -410,13 +414,20 @@ export async function getStockReport(): Promise<{
 
 // ── dashboard ─────────────────────────────────────────────────────
 
-export async function getDashboard(date?: string): Promise<DashboardReport> {
+export async function getDashboard(date: string | undefined, counterId?: number): Promise<DashboardReport> {
   const d = date ? new Date(date + 'T00:00:00') : new Date();
   const from = dayStart(d).toISOString();
   const to = dayEnd(d).toISOString();
 
-  const summary = await getSummary(from, to, undefined);
-  const topProducts = (await getProductReport(from, to)).slice(0, 5).map((p) => ({
+  const counter = counterId
+    ? await prisma.counter.findUnique({
+        where: { id: counterId },
+        select: { name: true },
+      })
+    : null;
+
+  const summary = await getSummary(from, to, counterId);
+  const topProducts = (await getProductReport(from, to, counterId)).slice(0, 5).map((p) => ({
     productId: p.productId,
     name: p.productName,
     qtyTotal: p.qtyTotal,
@@ -436,15 +447,25 @@ export async function getDashboard(date?: string): Promise<DashboardReport> {
     orderBy: { stockQty: 'asc' },
   })).filter((p) => p.stockQty <= p.lowStockAt);
 
+  const checks = await verifyCounterTotals(from, to, counterId);
+  const matchByCounter = new Map(checks.map((row) => [row.counterId, row.match]));
+
   return {
     date: d.toISOString().slice(0, 10),
+    counterId: counterId ?? null,
+    counterName: counter?.name ?? 'All counters',
+    allCounters: !counterId,
     totalSales: summary.totalSales,
     billCount: summary.billCount,
     avgBill: summary.avgBill,
-    counters: summary.counters,
+    counters: summary.counters.map((row) => ({
+      ...row,
+      match: matchByCounter.get(row.counterId) ?? true,
+    })),
     payments: summary.payments,
     topProducts,
     lowStock: lowStockFiltered,
+    verified: checks.length === 0 || checks.every((row) => row.match),
   };
 }
 
@@ -452,7 +473,8 @@ export async function getDashboard(date?: string): Promise<DashboardReport> {
 
 export async function verifyCounterTotals(
   from?: string,
-  to?: string
+  to?: string,
+  counterId?: number
 ): Promise<Array<{
   counterId: number;
   counterName: string;
@@ -467,6 +489,7 @@ export async function verifyCounterTotals(
     where: {
       status: 'ACTIVE',
       createdAt: { gte: range.from, lte: range.to },
+      ...(counterId && { counterId }),
     },
     select: {
       total: true,
