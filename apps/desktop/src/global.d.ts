@@ -35,6 +35,7 @@ declare global {
       getConfig: () => Promise<LocalConfig>;
       saveConfig: (cfg: LocalConfig) => Promise<LocalConfig>;
       printReceipt: (opts: PrintOptions) => Promise<{ success: boolean; fallback?: boolean; warning?: string; error?: string }>;
+      printLabels: (html: string, printer: string, a4: boolean, width: number, height: number) => Promise<{ success: boolean; error?: string }>;
       onPrintFailed: (cb: (message: string) => void) => () => void;
       onFunctionKey: (cb: (key: string) => void) => () => void;
       exportPDF: (html: string, filename: string) => Promise<{ success: boolean; cancelled?: boolean; path?: string; error?: string }>;

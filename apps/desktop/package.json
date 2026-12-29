@@ -14,7 +14,9 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@types/jsbarcode": "^3.11.4",
     "axios": "^1.7.9",
+    "jsbarcode": "^3.12.3",
     "node-thermal-printer": "^4.6.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
@@ -47,24 +49,31 @@
       {
         "from": "server-bundle",
         "to": "server",
-        "filter": ["**/*"]
+        "filter": [
+          "**/*"
+        ]
       },
       {
         "from": "node-runtime/node.exe",
         "to": "node.exe"
       }
-    ],    "directories": {
+    ],
+    "directories": {
       "output": "release"
     },
     "win": {
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         },
         {
           "target": "portable",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "icon": "SFOUR_logo.ico",

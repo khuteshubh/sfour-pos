@@ -682,9 +682,11 @@ ipcMain.handle(
 ipcMain.handle('dialog:saveFile', async (_evt, defaultFilename: string, buffer: ArrayBuffer) => {
   const { dialog } = await import('electron');
   const savePath = await dialog.showSaveDialog({
-    title: 'Save Excel Report',
+    title: defaultFilename.toLowerCase().endsWith('.csv') ? 'Save CSV template' : 'Save Excel Report',
     defaultPath: defaultFilename,
-    filters: [{ name: 'Excel Files', extensions: ['xlsx'] }],
+    filters: defaultFilename.toLowerCase().endsWith('.csv')
+      ? [{ name: 'CSV Files', extensions: ['csv'] }]
+      : [{ name: 'Excel Files', extensions: ['xlsx'] }],
   });
   if (savePath.canceled || !savePath.filePath) return { success: false, cancelled: true };
   const { writeFileSync } = require('node:fs') as typeof import('node:fs');
@@ -951,4 +953,27 @@ app.on('before-quit', () => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+});
+
+// Print frame labels through the Windows print subsystem.
+ipcMain.handle('print:labels', async (_event, html: string, printer: string, a4: boolean, width: number, height: number) => {
+  if (typeof html !== 'string' || html.length > 20_000_000 || !Number.isFinite(width) || !Number.isFinite(height) ||
+      width < 20 || width > 210 || height < 15 || height > 297) {
+    return { success: false, error: 'Invalid label settings' };
+  }
+  const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true, javascript: false } });
+  try {
+    await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+    return await new Promise<{success: boolean; error?: string}>(resolve => {
+      win.webContents.print({
+        silent: Boolean(printer.trim()),
+        ...(printer.trim() && { deviceName: printer.trim() }),
+        printBackground: true,
+        margins: { marginType: 'none' },
+        pageSize: a4 ? 'A4' : { width: Math.round(width * 1000), height: Math.round(height * 1000) },
+      }, (success, failureReason) => resolve(success ? { success } : { success, error: failureReason }));
+    });
+  } catch (e) {
+    return { success: false, error: e instanceof Error ? e.message : 'Printing failed' };
+  } finally { if (!win.isDestroyed()) win.destroy(); }
 });

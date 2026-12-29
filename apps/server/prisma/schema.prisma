@@ -123,6 +123,14 @@ model Product {
   hsnCode    String?  // HSN code for GST
   taxSlab    String?  // "0", "5", "12", "18", "28" (GST %)
   isBarcoded Boolean  @default(false) // true = auto-add on scan; false = qty picker
+  isFrame    Boolean @default(false)
+  brand      String?
+  model      String?
+  frameSize  String?
+  colour     String?
+  shape      String?
+  gender     String?
+  photoPath  String?
   isActive   Boolean  @default(true)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt

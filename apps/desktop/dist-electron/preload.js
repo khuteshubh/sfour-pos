@@ -7,6 +7,7 @@ electron_1.contextBridge.exposeInMainWorld('desktop', {
     getConfig: () => electron_1.ipcRenderer.invoke('app:getConfig'),
     saveConfig: (cfg) => electron_1.ipcRenderer.invoke('app:saveConfig', cfg),
     printReceipt: (opts) => electron_1.ipcRenderer.invoke('print:receipt', opts),
+    printLabels: (html, printer, a4, width, height) => electron_1.ipcRenderer.invoke('print:labels', html, printer, a4, width, height),
     onPrintFailed: (cb) => {
         const listener = (_event, message) => cb(message);
         electron_1.ipcRenderer.on('print:failed', listener);

@@ -132,6 +132,10 @@ export default function AppShell() {
               <span className="nav-icon">◫</span>
               {!collapsed && <span className="nav-label">Categories</span>}
             </NavLink>
+            <NavLink to="/frames" end>
+              <span className="nav-icon">▧</span>
+              {!collapsed && <span className="nav-label">Frames</span>}
+            </NavLink>
             <NavLink to="/masters/products" end>
               <span className="nav-icon">◧</span>
               {!collapsed && <span className="nav-label">Products</span>}

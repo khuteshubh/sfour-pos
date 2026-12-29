@@ -45,6 +45,8 @@ contextBridge.exposeInMainWorld('desktop', {
     ipcRenderer.invoke('app:saveConfig', cfg),
   printReceipt: (opts: PrintOptions): Promise<PrintResult> =>
     ipcRenderer.invoke('print:receipt', opts),
+  printLabels: (html: string, printer: string, a4: boolean, width: number, height: number): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('print:labels', html, printer, a4, width, height),
   onPrintFailed: (cb: (message: string) => void): (() => void) => {
     const listener = (_event: unknown, message: string) => cb(message);
     ipcRenderer.on('print:failed', listener);

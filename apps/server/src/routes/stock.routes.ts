@@ -22,6 +22,7 @@ stockRouter.get(
   '/ledger',
   [
     query('productId').optional().isInt(),
+    query('offset').optional().isInt({ min: 0 }),
     query('type')
       .optional()
       .isIn(['PURCHASE', 'SALE', 'WASTAGE', 'ADJUSTMENT', 'MILK_COLLECTION']),
@@ -49,11 +50,15 @@ stockRouter.get(
         }),
       },
       include: { product: { select: { name: true, unit: true } } },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      skip: Number(req.query.offset || 0),
       take: 300,
     });
 
-    return sendSuccess(res, rows);
+    const ids = [...new Set(rows.flatMap(r => r.userId == null ? [] : [r.userId]))];
+    const users = await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } });
+    const names = new Map(users.map(u => [u.id, u.name]));
+    return sendSuccess(res, rows.map(r => ({ ...r, userName: r.userId == null ? null : names.get(r.userId) ?? null })));
   }
 );
 
@@ -120,22 +125,21 @@ stockRouter.post(
     };
 
     try {
-      const { balanceAfter } = await recordStockMovement({
+      const { balanceAfter } = await prisma.$transaction(async tx => {
+        const movement = await recordStockMovement({
         productId,
         type: 'ADJUSTMENT',
         qtyChange: adjustment,
         refType: 'Manual',
         note: reason,
         userId: req.user!.sub,
-      });
-
-      await writeAuditLog({
-        userId: req.user!.sub,
-        action: 'STOCK_ADJUSTMENT',
-        entity: 'Product',
-        entityId: productId,
-        meta: { adjustment, reason, balanceAfter },
-        ipAddress: req.ip,
+        }, tx);
+        await tx.auditLog.create({ data: {
+          userId: req.user!.sub, action: 'STOCK_ADJUSTMENT', entity: 'Product',
+          entityId: productId, meta: JSON.stringify({ adjustment, reason, balanceAfter: movement.balanceAfter }),
+          ipAddress: req.ip,
+        } });
+        return movement;
       });
 
       return sendSuccess(res, { productId, balanceAfter }, 'Stock adjusted');

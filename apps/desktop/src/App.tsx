@@ -19,6 +19,7 @@ import Purchases from './screens/Purchases';
 import PurchaseDetail from './screens/PurchaseDetail';
 import MilkCollection from './screens/MilkCollection';
 import Categories from './screens/masters/Categories';
+import Frames from './screens/Frames';
 import Products from './screens/masters/Products';
 import Suppliers from './screens/masters/Suppliers';
 import Farmers from './screens/masters/Farmers';
@@ -93,6 +94,7 @@ export default function App() {
           <Route path="/purchase/:id" element={<PurchaseDetail />} />
           <Route path="/milk" element={<MilkCollection />} />
           <Route path="/masters/categories" element={<Categories />} />
+          <Route path="/frames" element={<Frames />} />
           <Route path="/masters/products" element={<Products />} />
           <Route path="/masters/suppliers" element={<Suppliers />} />
           <Route path="/masters/farmers" element={<Farmers />} />

@@ -8,6 +8,7 @@ import { authRouter } from './routes/auth.routes';
 import { setupRouter } from './routes/setup.routes';
 import { userRouter } from './routes/user.routes';
 import { counterRouter } from './routes/counter.routes';
+import { frameRouter } from './routes/frame.routes';
 import { productRouter } from './routes/product.routes';
 import { customerRouter } from './routes/customer.routes';
 import { settingsRouter } from './routes/settings.routes';
@@ -80,7 +81,7 @@ const apiLimiter = rateLimit({
 });
 
 // ── Body parsing ──────────────────────────────────────────────────
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '16mb' }));
 app.use(express.urlencoded({ extended: true }));
 
 // ── HTTP request logging ─────────────────────────────────────────
@@ -100,6 +101,7 @@ app.use('/api/setup', apiLimiter, setupRouter);    // public — first-launch on
 app.use('/api/auth', authLimiter, authRouter);
 app.use('/api/users', apiLimiter, userRouter);
 app.use('/api/counters', apiLimiter, counterRouter);
+app.use('/api/frames', apiLimiter, frameRouter);
 app.use('/api/products', apiLimiter, productRouter);
 app.use('/api/customers', apiLimiter, customerRouter);
 app.use('/api/settings', apiLimiter, settingsRouter);
