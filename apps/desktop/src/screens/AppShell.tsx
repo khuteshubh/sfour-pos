@@ -6,7 +6,7 @@ import { useSidebar } from '../store/sidebar';
 import { useBusiness } from '../store/business';
 import { logout } from '../api/endpoints';
 import type { LocalConfig } from '../global';
-import sfourLogo from '../../public/SFOUR_logo.png';
+const sfourLogo = './SFOUR_logo.png';
 
 export default function AppShell() {
   const navigate = useNavigate();

@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import sfourLogo from '../../public/SFOUR_logo.png';
+const sfourLogo = './SFOUR_logo.png';
 import {
   registerCounter,
   setupBulkCounters,
@@ -109,7 +109,7 @@ function StepDots({ total, current }: { total: number; current: number }) {
 }
 
 // ── Main wizard component ─────────────────────────────────────────
-export default function Wizard() {
+export default function Wizard({ onComplete }: { onComplete: () => void }) {
   const navigate = useNavigate();
   const { setType: setBizType } = useBusiness();
 
@@ -130,7 +130,8 @@ export default function Wizard() {
   const [ownerUsername, setOwnerUsername] = useState('owner');
   const [ownerPassword, setOwnerPassword] = useState('');
   const [ownerPasswordConfirm, setOwnerPasswordConfirm] = useState('');
-  const [needsAccount, setNeedsAccount] = useState(true); // true until checked
+  const [needsAccount, setNeedsAccount] = useState(true);
+  const submitting = useRef(false);
 
   // Step 4 — counter setup
   const [serverAddress, setServerAddress] = useState('http://localhost:4000');
@@ -155,6 +156,16 @@ export default function Wizard() {
       if (cfg.apiBaseUrl) setServerAddress(cfg.apiBaseUrl);
     });
   }, []);
+
+  useEffect(() => {
+    if (step !== 4 || setupMode !== 'main') return;
+    let cancelled = false;
+    setApiBaseUrl(serverAddress);
+    void getSetupStatus().then(status => {
+      if (!cancelled) setNeedsAccount(status.requiresInit);
+    }).catch(() => { /* The finish action reports connection failures. */ });
+    return () => { cancelled = true; };
+  }, [step, setupMode, serverAddress]);
 
   // ── Counter draft helpers ───────────────────────────────────────
 
@@ -214,6 +225,8 @@ export default function Wizard() {
   // ── Final step — complete setup ─────────────────────────────────
 
   async function completeSetup() {
+    if (submitting.current) return;
+    submitting.current = true;
     setLoading(true);
     setError('');
     try {
@@ -227,40 +240,18 @@ export default function Wizard() {
         assignedCounter = await registerCounter(pcIdentifier, counters[0].name);
         if (!assignedCounter?.id) assignedCounter = created[0];
 
-        // 2. Create owner account + seed settings via /api/setup/init
-        if (needsAccount) {
-          // Retry once after 3 seconds in case server just started
-          const tryInit = async () => {
-            try {
-              await initSetup({
-                username: ownerUsername,
-                password: ownerPassword,
-                shopName,
-                businessType: bizType,
-                shopPhone,
-                shopAddress,
-                shopGstin,
-              });
-            } catch (e) {
-              const msg = e instanceof Error ? e.message : '';
-              if (msg.toLowerCase().includes('network') || msg.toLowerCase().includes('failed')) {
-                // Wait 3 seconds and retry once
-                await new Promise(r => setTimeout(r, 3000));
-                await initSetup({
-                  username: ownerUsername,
-                  password: ownerPassword,
-                  shopName,
-                  businessType: bizType,
-                  shopPhone,
-                  shopAddress,
-                  shopGstin,
-                });
-              } else {
-                throw e;
-              }
-            }
-          };
-          await tryInit();
+        // An earlier attempt may already have created the owner.
+        const status = await getSetupStatus();
+        if (status.requiresInit) {
+          await initSetup({
+            username: ownerUsername,
+            password: ownerPassword,
+            shopName,
+            businessType: bizType,
+            shopPhone,
+            shopAddress,
+            shopGstin,
+          });
         }
       } else {
         const selected = existingCounters.find((c) => c.id === Number(selectedCounterId));
@@ -278,10 +269,11 @@ export default function Wizard() {
       } as Parameters<typeof window.desktop.saveConfig>[0]);
 
       setBizType(bizType);
-      next();
+      onComplete();
+      navigate('/login', { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Setup failed. Check server connection.');
-    } finally { setLoading(false); }
+    } finally { submitting.current = false; setLoading(false); }
   }
 
   // ── Steps rendering ────────────────────────────────────────────
@@ -556,16 +548,24 @@ export default function Wizard() {
 
   // Step 4 — Create owner account (main PC only)
   if (step === 4) {
-    // Skip this step for counter-only PCs (they don't need an account)
     if (setupMode === 'join') {
-      void completeSetup();
-      return <div className="wizard-wrap"><div className="wizard-card"><p className="muted">Joining counter…</p></div></div>;
+      return <div className="wizard-wrap"><div className="wizard-card">
+        <div className="wizard-title">Join counter</div>
+        <p>Connect this PC to the selected counter.</p>
+        {error && <div className="error">{error}</div>}
+        <div className="wizard-nav">
+          <button className="btn btn-sm btn-secondary" onClick={back} disabled={loading}>Back</button>
+          <button className="btn btn-sm" onClick={() => void completeSetup()} disabled={loading}>
+            {loading ? 'Connecting…' : 'Finish Setup'}
+          </button>
+        </div>
+      </div></div>;
     }
     return (
       <div className="wizard-wrap">
         <div className="wizard-card">
           <StepDots total={TOTAL_STEPS} current={4} />
-          <div className="wizard-title">Create your owner account</div>
+          <div className="wizard-title">{needsAccount ? 'Create your owner account' : 'Owner account already created'}</div>
           <div className="wizard-sub">
             This is the master login for your shop. Keep this password safe.
             You can create cashier accounts after setup.
@@ -576,6 +576,7 @@ export default function Wizard() {
 
           {error && <div className="error">{error}</div>}
 
+          {needsAccount && <>
           <div className="field">
             <label>Username</label>
             <input
@@ -604,6 +605,7 @@ export default function Wizard() {
             />
           </div>
 
+          </>}
           <div className="wizard-nav">
             <button className="btn btn-sm btn-secondary" onClick={back}>← Back</button>
             <button
@@ -611,6 +613,7 @@ export default function Wizard() {
               disabled={loading}
               onClick={() => {
                 setError('');
+                if (!needsAccount) { void completeSetup(); return; }
                 if (!ownerUsername.trim()) { setError('Username is required'); return; }
                 if (ownerPassword.length < 4) { setError('Password must be at least 4 characters'); return; }
                 if (ownerPassword !== ownerPasswordConfirm) { setError('Passwords do not match'); return; }
@@ -625,98 +628,5 @@ export default function Wizard() {
     );
   }
 
-  // Step 5 — Confirm + finish (kept as summary before account creation for join mode, or success screen)
-  if (step === 5) {
-    const selectedCounter =
-      setupMode === 'join'
-        ? existingCounters.find((c) => c.id === Number(selectedCounterId))
-        : null;
-
-    return (
-      <div className="wizard-wrap">
-        <div className="wizard-card">
-          <StepDots total={TOTAL_STEPS} current={5} />
-          <div className="wizard-title">Almost done!</div>
-          <div className="wizard-sub">Review your setup and click Finish.</div>
-
-          <div className="wizard-summary">
-            <div className="wizard-summary-row">
-              <span className="muted">Business type</span>
-              <span>
-                {BIZ_OPTIONS.find((b) => b.value === bizType)?.icon}{' '}
-                {BIZ_OPTIONS.find((b) => b.value === bizType)?.label}
-              </span>
-            </div>
-            <div className="wizard-summary-row">
-              <span className="muted">Shop name</span>
-              <span>{shopName}</span>
-            </div>
-            {shopPhone && (
-              <div className="wizard-summary-row">
-                <span className="muted">Phone</span>
-                <span>{shopPhone}</span>
-              </div>
-            )}
-            <div className="wizard-summary-row">
-              <span className="muted">Server</span>
-              <span>{serverAddress}</span>
-            </div>
-            {setupMode === 'main' ? (
-              <div className="wizard-summary-row">
-                <span className="muted">Counters to create</span>
-                <span>{counters.map((c) => c.name).join(', ')}</span>
-              </div>
-            ) : (
-              <div className="wizard-summary-row">
-                <span className="muted">This PC is</span>
-                <span>{selectedCounter?.name ?? '—'}</span>
-              </div>
-            )}
-            <div className="wizard-summary-row">
-              <span className="muted">This PC identifier</span>
-              <span className="muted" style={{ fontSize: 12 }}>{pcIdentifier}</span>
-            </div>
-          </div>
-
-          {error && <div className="error">{error}</div>}
-
-          <div className="wizard-nav">
-            <button className="btn btn-sm btn-secondary" onClick={back} disabled={loading}>
-              ← Back
-            </button>
-            <button className="btn btn-sm" onClick={completeSetup} disabled={loading}>
-              {loading ? 'Setting up…' : '✓ Finish Setup'}
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // Step 6 — Success
-  return (
-    <div className="wizard-wrap">
-      <div className="wizard-card" style={{ textAlign: 'center' }}>
-        <StepDots total={TOTAL_STEPS} current={6} />
-        <div className="wizard-success-icon">🎉</div>
-        <div className="wizard-title">Setup complete!</div>
-        <div className="wizard-sub" style={{ marginBottom: 24 }}>
-          SFOUR is ready to use. Sign in with your owner credentials to continue.
-          {setupMode === 'main' && (
-            <><br /><br />
-            <strong>Important:</strong> Other counter PCs can now run the wizard and join as Counter 2, 3, etc.
-            Enter the server address: <strong>{serverAddress}</strong>
-            </>
-          )}
-        </div>
-        <button
-          className="btn"
-          style={{ maxWidth: 240, margin: '0 auto' }}
-          onClick={() => navigate('/login')}
-        >
-          Go to Login →
-        </button>
-      </div>
-    </div>
-  );
+  return null;
 }

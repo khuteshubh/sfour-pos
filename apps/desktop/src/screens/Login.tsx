@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { login } from '../api/endpoints';
 import { useAuth } from '../store/auth';
+import { useBusiness } from '../store/business';
 import type { LocalConfig } from '../global';
 
 /**
@@ -37,6 +38,7 @@ export default function Login() {
     try {
       const result = await login(username.trim(), credential, config.counterId);
       setAuth(result.user, result.token, result.refreshToken);
+      void useBusiness.getState().load();
       navigate('/');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login failed');

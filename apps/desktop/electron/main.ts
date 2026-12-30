@@ -2,6 +2,7 @@ import { app, BrowserWindow, globalShortcut, ipcMain, Menu } from 'electron';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import {
+  mkdirSync,
   readFileSync,
   writeFileSync,
   existsSync,
@@ -11,6 +12,10 @@ import { fork, type ChildProcess } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 
 const isDev = process.env.NODE_ENV === 'development';
+if (isDev && process.env.SFOUR_DEV_DATA_DIR) {
+  mkdirSync(process.env.SFOUR_DEV_DATA_DIR, { recursive: true });
+  app.setPath('userData', process.env.SFOUR_DEV_DATA_DIR);
+}
 
 // ── Server process (only on main PC) ──────────────────────────────
 let serverProcess: ChildProcess | null = null;
@@ -204,7 +209,8 @@ function startServer(): Promise<void> {
 
     const env: NodeJS.ProcessEnv = {
       ...process.env,
-      PORT: '4000',
+      PORT: isDev ? (process.env.SFOUR_DEV_PORT || '4000') : '4000',
+      ...(isDev && process.env.SFOUR_DEV_DATA_DIR && { ELECTRON_RUN_AS_NODE: '1' }),
       DATABASE_URL: `file:${dbPath}`,
       NODE_ENV: isDev ? 'development' : 'production',
       JWT_SECRET: deriveSecret('jwt-access'),
@@ -431,12 +437,15 @@ interface LocalConfig {
 function readConfig(): LocalConfig {
   try {
     if (existsSync(configPath())) {
-      return JSON.parse(readFileSync(configPath(), 'utf-8')) as LocalConfig;
+      const config = JSON.parse(readFileSync(configPath(), 'utf-8')) as LocalConfig;
+      if (isDev && process.env.SFOUR_DEV_PORT) config.apiBaseUrl = 'http://localhost:' + process.env.SFOUR_DEV_PORT;
+      return config;
     }
   } catch {
     /* ignore corrupt config */
   }
-  return {};
+  return isDev && process.env.SFOUR_DEV_PORT
+    ? { apiBaseUrl: 'http://localhost:' + process.env.SFOUR_DEV_PORT } : {};
 }
 
 function writeConfig(cfg: LocalConfig): void {
@@ -793,10 +802,10 @@ function createWindow(): void {
   });
 
   if (isDev) {
-    win.loadURL('http://localhost:5173');
+    win.loadURL('http://localhost:' + (process.env.SFOUR_DEV_RENDERER_PORT || '5173'));
     // Leave the keyboard on the counter. Focusing DevTools made every
     // shortcut look dead because the keys were typed into DevTools.
-    win.webContents.openDevTools({ mode: 'detach', activate: false });
+    if (!process.env.SFOUR_DEV_DATA_DIR) win.webContents.openDevTools({ mode: 'detach', activate: false });
   } else {
     // win.loadFile(join(__dirname, '../dist/index.html'));
     const frontendPath = join(__dirname, '../dist/index.html');

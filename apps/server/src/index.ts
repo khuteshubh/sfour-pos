@@ -50,6 +50,10 @@ async function bootstrap() {
 
     // Handle EADDRINUSE — kill the old process and retry once
     server.on('error', async (err: NodeJS.ErrnoException) => {
+      if (err.code === 'EADDRINUSE' && process.env.SFOUR_DEV_DATA_DIR) {
+        logger.error('Development port is already in use. Choose another SFOUR_DEV_PORT.');
+        process.exit(1);
+      }
       if (err.code === 'EADDRINUSE') {
         logger.warn(`⚠ Port ${PORT} in use — killing old process and retrying...`);
         killProcessOnPort(PORT);

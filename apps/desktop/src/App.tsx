@@ -59,7 +59,7 @@ export default function App() {
       const cfg = await window.desktop.getConfig();
       setApiBaseUrl(cfg.apiBaseUrl);
       restore();
-      void loadBusiness();
+      if (useAuth.getState().token) void loadBusiness();
       // Show wizard if setup has never been completed
       setFirstLaunch(!cfg.setupDone && !cfg.counterId);
       setReady(true);
@@ -75,7 +75,7 @@ export default function App() {
       <Routes>
         {/* First launch: redirect root to wizard */}
         {firstLaunch && <Route path="/" element={<Navigate to="/wizard" replace />} />}
-        <Route path="/wizard" element={<Wizard />} />
+        <Route path="/wizard" element={<Wizard onComplete={() => setFirstLaunch(false)} />} />
         <Route path="/setup" element={<CounterSetup />} />
         <Route path="/login" element={<Login />} />
         <Route

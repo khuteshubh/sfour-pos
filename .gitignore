@@ -10,3 +10,5 @@ logs/
 *.js.map
 apps/desktop/server-bundle/
 apps/desktop/release/
+
+.dev-data/

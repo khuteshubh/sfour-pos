@@ -39,6 +39,10 @@ const node_path_1 = require("node:path");
 const node_fs_1 = require("node:fs");
 const node_crypto_1 = require("node:crypto");
 const isDev = process.env.NODE_ENV === 'development';
+if (isDev && process.env.SFOUR_DEV_DATA_DIR) {
+    (0, node_fs_1.mkdirSync)(process.env.SFOUR_DEV_DATA_DIR, { recursive: true });
+    electron_1.app.setPath('userData', process.env.SFOUR_DEV_DATA_DIR);
+}
 // ── Server process (only on main PC) ──────────────────────────────
 let serverProcess = null;
 /** Generates a stable secret from the machine's userData path so it
@@ -198,7 +202,8 @@ function startServer() {
         const serverLogs = [];
         const env = {
             ...process.env,
-            PORT: '4000',
+            PORT: isDev ? (process.env.SFOUR_DEV_PORT || '4000') : '4000',
+            ...(isDev && process.env.SFOUR_DEV_DATA_DIR && { ELECTRON_RUN_AS_NODE: '1' }),
             DATABASE_URL: `file:${dbPath}`,
             NODE_ENV: isDev ? 'development' : 'production',
             JWT_SECRET: deriveSecret('jwt-access'),
@@ -401,13 +406,17 @@ function configPath() {
 function readConfig() {
     try {
         if ((0, node_fs_1.existsSync)(configPath())) {
-            return JSON.parse((0, node_fs_1.readFileSync)(configPath(), 'utf-8'));
+            const config = JSON.parse((0, node_fs_1.readFileSync)(configPath(), 'utf-8'));
+            if (isDev && process.env.SFOUR_DEV_PORT)
+                config.apiBaseUrl = 'http://localhost:' + process.env.SFOUR_DEV_PORT;
+            return config;
         }
     }
     catch {
         /* ignore corrupt config */
     }
-    return {};
+    return isDev && process.env.SFOUR_DEV_PORT
+        ? { apiBaseUrl: 'http://localhost:' + process.env.SFOUR_DEV_PORT } : {};
 }
 function writeConfig(cfg) {
     (0, node_fs_1.writeFileSync)(configPath(), JSON.stringify(cfg, null, 2), 'utf-8');
@@ -736,10 +745,11 @@ function createWindow() {
             counterWindow = null;
     });
     if (isDev) {
-        win.loadURL('http://localhost:5173');
+        win.loadURL('http://localhost:' + (process.env.SFOUR_DEV_RENDERER_PORT || '5173'));
         // Leave the keyboard on the counter. Focusing DevTools made every
         // shortcut look dead because the keys were typed into DevTools.
-        win.webContents.openDevTools({ mode: 'detach', activate: false });
+        if (!process.env.SFOUR_DEV_DATA_DIR)
+            win.webContents.openDevTools({ mode: 'detach', activate: false });
     }
     else {
         // win.loadFile(join(__dirname, '../dist/index.html'));
