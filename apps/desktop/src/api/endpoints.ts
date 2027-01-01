@@ -83,6 +83,10 @@ export interface Category {
 }
 
 export interface Product {
+  itemType?: 'PRODUCT' | 'LENS' | 'SERVICE';
+  lensType?: string | null;
+  lensIndex?: string | null;
+  lensCoating?: string | null;
   id: number;
   name: string;
   printName: string | null;

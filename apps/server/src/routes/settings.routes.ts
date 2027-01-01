@@ -1,3 +1,4 @@
+import { getBusinessFeatures } from '../modules/business/business.service';
 import { Router, Request, Response } from 'express';
 import { body } from 'express-validator';
 import { validate } from '../middleware/validate';
@@ -10,6 +11,8 @@ export const settingsRouter = Router();
 
 settingsRouter.use(authenticate);
 
+settingsRouter.get('/features', async (_req: Request, res: Response) => { await getBusinessFeatures().then(features => sendSuccess(res, features)); });
+
 // ── GET /api/settings ── any logged-in user can read shop/printer config
 settingsRouter.get('/', async (_req: Request, res: Response) => {
   const settings = await getAllSettings();
@@ -21,6 +24,7 @@ settingsRouter.put(
   '/',
   requireRole('OWNER'),
   [
+    body('businessType').optional().isIn(['GENERAL', 'DAIRY', 'SUPERMARKET']),
     body('shopName').optional().trim(),
     body('shopAddress').optional().trim(),
     body('shopPhone').optional().trim(),
@@ -50,3 +54,4 @@ settingsRouter.put(
     return sendSuccess(res, settings, 'Settings updated');
   }
 );
+

@@ -35,6 +35,7 @@ export async function recordStockMovement(
     throw new Error(`Product ${movement.productId} not found`);
   }
 
+  if (product.itemType === 'SERVICE') throw new Error('Services do not track stock');
   const balanceAfter = product.stockQty + movement.qtyChange;
   if (balanceAfter < 0) {
     throw new Error(
@@ -66,7 +67,7 @@ export async function recordStockMovement(
 /** Live stock snapshot with a low-stock flag. */
 export async function getLiveStock() {
   const products = await prisma.product.findMany({
-    where: { isActive: true },
+    where: { isActive: true, itemType: { not: 'SERVICE' } },
     orderBy: { name: 'asc' },
   });
   return products.map((p) => ({

@@ -108,6 +108,10 @@ model Category {
 model Product {
   id         Int      @id @default(autoincrement())
   name       String
+  itemType   String   @default("PRODUCT") // PRODUCT | LENS | SERVICE
+  lensType   String?
+  lensIndex  String?
+  lensCoating String?
   printName  String?  // short name for receipts (falls back to name)
   category   String   @default("GENERAL")
   categoryId Int?
@@ -140,6 +144,7 @@ model Product {
   purchaseItems PurchaseItem[]
   stockLedger   StockLedger[]
 
+  @@unique([lensType, lensIndex, lensCoating])
   @@unique([barcode])
   @@map("products")
 }
@@ -355,4 +360,20 @@ model AuditLog {
   user User? @relation(fields: [userId], references: [id])
 
   @@map("audit_logs")
+}
+model BusinessProfile {
+  id           Int      @id
+  businessType String   @default("GENERAL") @map("business_type")
+  updatedAt    DateTime @updatedAt
+
+  @@map("business_profiles")
+}
+
+model FeatureFlag {
+  businessType String  @map("business_type")
+  key          String
+  enabled      Boolean @default(false)
+
+  @@id([businessType, key])
+  @@map("feature_flags")
 }

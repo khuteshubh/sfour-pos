@@ -14,9 +14,9 @@ import { customerRouter } from './routes/customer.routes';
 import { settingsRouter } from './routes/settings.routes';
 import { categoryRouter } from './routes/category.routes';
 import { supplierRouter } from './routes/supplier.routes';
-import { farmerRouter } from './routes/farmer.routes';
+import { farmerRouter, milkRouter } from './modules/dairy';
 import { purchaseRouter } from './routes/purchase.routes';
-import { milkRouter } from './routes/milk.routes';
+
 import { stockRouter } from './routes/stock.routes';
 import { billRouter } from './routes/bill.routes';
 import { shiftRouter } from './routes/shift.routes';
@@ -122,3 +122,4 @@ app.use(notFound);
 app.use(errorHandler);
 
 export default app;
+

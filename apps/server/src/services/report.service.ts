@@ -370,7 +370,7 @@ export async function getStockReport(): Promise<{
   outCount: number;
 }> {
   const products = await prisma.product.findMany({
-    where: { isActive: true },
+    where: { isActive: true, itemType: { not: 'SERVICE' } },
     orderBy: { name: 'asc' },
   });
 
@@ -435,14 +435,14 @@ export async function getDashboard(date: string | undefined, counterId?: number)
   }));
 
   const lowStock = await prisma.product.findMany({
-    where: { isActive: true, stockQty: { lte: prisma.product.fields.lowStockAt as unknown as number } },
+    where: { isActive: true, itemType: { not: 'SERVICE' }, stockQty: { lte: prisma.product.fields.lowStockAt as unknown as number } },
     select: { id: true, name: true, unit: true, stockQty: true, lowStockAt: true },
     orderBy: { stockQty: 'asc' },
   });
 
   // Manual filter since SQLite can't compare two columns in Prisma directly
   const lowStockFiltered = (await prisma.product.findMany({
-    where: { isActive: true },
+    where: { isActive: true, itemType: { not: 'SERVICE' } },
     select: { id: true, name: true, unit: true, stockQty: true, lowStockAt: true },
     orderBy: { stockQty: 'asc' },
   })).filter((p) => p.stockQty <= p.lowStockAt);

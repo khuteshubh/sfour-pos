@@ -4,6 +4,16 @@ import { recordStockMovement } from './stock.service';
 import { writeAuditLog } from './audit.service';
 import { renderReceiptDraft, type RenderedReceipt } from './receipt.service';
 
+// Billing and cancellation leave service items outside the stock ledger.
+async function recordBillStockMovement(
+  movement: Parameters<typeof recordStockMovement>[0],
+  tx: Prisma.TransactionClient
+) {
+  const product = await tx.product.findUnique({ where: { id: movement.productId } });
+  if (!product) throw new Error('Product not found');
+  if (product.itemType !== 'SERVICE') await recordStockMovement(movement, tx);
+}
+
 export interface BillItemInput {
   productId: number;
   qty: number;           // litres / kg / pcs
@@ -236,7 +246,7 @@ export async function finalizeBill(
           subtotal: subtotalItem,
         },
       });
-      await recordStockMovement(
+      await recordBillStockMovement(
         {
           productId: item.productId,
           type: 'SALE',
@@ -385,7 +395,7 @@ export async function cancelBill(
   await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
     // Reverse stock deductions
     for (const item of bill.items) {
-      await recordStockMovement(
+      await recordBillStockMovement(
         {
           productId: item.productId,
           type: 'ADJUSTMENT',

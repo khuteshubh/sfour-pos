@@ -41,7 +41,7 @@ export default function PurchaseEntry() {
       try {
         const [s, p, settings] = await Promise.all([listSuppliers(), listProducts(), getSettings()]);
         setSuppliers(s);
-        setProducts(p);
+        setProducts(p.filter(item => item.itemType !== 'SERVICE'));
         const on = settings.gstEnabled === 'true';
         setGstOn(on);
         setInclusive((settings.gstType ?? 'INCLUSIVE') !== 'EXCLUSIVE');

@@ -11,7 +11,7 @@ import { ListPager, usePagedList } from '../../components/ListPager';
 type Draft = Partial<Product> & { quickQtys?: string | null };
 
 const emptyDraft: Draft = {
-  name: '', printName: '', category: 'GENERAL', unit: 'pcs',
+  name: '', itemType: 'PRODUCT', printName: '', category: 'GENERAL', unit: 'pcs',
   price: 0, stockQty: 0, lowStockAt: 10, isRawMilk: false, quickQtys: '',
   barcode: '', mrp: undefined, hsnCode: '', taxSlab: '', isBarcoded: false,
 };
@@ -25,6 +25,7 @@ const DEFAULT_QUICK_QTYS: Record<string, string> = {
 
 export default function Products() {
   const [rows, setRows] = useState<Product[]>([]);
+  const [view, setView] = useState<'ALL' | 'LENS' | 'SERVICE'>('ALL');
   const [categories, setCategories] = useState<Category[]>([]);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -65,7 +66,12 @@ export default function Products() {
 
   useEffect(() => { void load(); }, []);
 
-  const paged = usePagedList(rows, rows.length);
+  const visibleRows = view === 'ALL' ? rows : rows.filter(p => p.itemType === view);
+  if (view === 'LENS') visibleRows.sort((a, b) =>
+    (a.lensType ?? '').localeCompare(b.lensType ?? '') ||
+    Number(a.lensIndex) - Number(b.lensIndex) ||
+    (a.lensCoating ?? '').localeCompare(b.lensCoating ?? ''));
+  const paged = usePagedList(visibleRows, visibleRows.length);
 
   function closeModal() {
     setEditing(null);
@@ -237,9 +243,14 @@ export default function Products() {
     setError(''); setSaving(true);
     try {
       const payload: Draft = {
-        name: editing.name, printName: editing.printName,
+        itemType: editing.itemType ?? 'PRODUCT',
+        lensType: editing.lensType || null, lensIndex: editing.lensIndex || null,
+        lensCoating: editing.lensCoating || null,
+        name: editing.itemType === 'LENS'
+          ? [editing.lensType, editing.lensIndex, editing.lensCoating].join(' ') : editing.name,
+        printName: editing.printName,
         category: editing.category, unit: editing.unit,
-        price: Number(editing.price), stockQty: Number(editing.stockQty),
+        price: Number(editing.price), stockQty: editing.itemType === 'SERVICE' ? 0 : Number(editing.stockQty),
         lowStockAt: Number(editing.lowStockAt), isRawMilk: editing.isRawMilk,
         quickQtys: editing.quickQtys || null,
         barcode: editing.barcode || null,
@@ -306,7 +317,7 @@ export default function Products() {
             {importing ? 'Importing…' : '⬆ Import CSV'}
           </button>
           <input ref={importRef} type="file" accept=".csv,text/csv" style={{ display: 'none' }} onChange={handleImport} />
-          <button className="btn btn-sm" onClick={() => openEditor({ ...emptyDraft }, false)}>+ New product</button>
+          <button className="btn btn-sm" onClick={() => openEditor({ ...emptyDraft, itemType: view === 'ALL' ? 'PRODUCT' : view }, false)}>+ New product</button>
         </div>
       </div>
 
@@ -349,12 +360,17 @@ export default function Products() {
         Scan anywhere on this page. A known barcode opens that product. An unknown barcode opens “New product — fill details” with the code already filled in. Export CSV → edit in Excel → Import CSV for bulk setup.
       </p>
 
+      <div className="toolbar" style={{ marginBottom: 12 }}>
+        {(['ALL', 'LENS', 'SERVICE'] as const).map(v =>
+          <button key={v} className={`btn btn-sm ${view === v ? '' : 'btn-secondary'}`}
+            onClick={() => setView(v)}>{v === 'ALL' ? 'All items' : v === 'LENS' ? 'Lens price list' : 'Services'}</button>)}
+      </div>
       <div className="list-scroll">
       <table>
         <thead>
           <tr>
-            <th>Name</th>
-            <th>Print name</th>
+            {view === 'LENS' ? <><th>Lens type</th><th>Index</th><th>Coating</th></> :
+              <><th>Name</th><th>Print name</th></>}
             <th>Category</th>
             <th>Unit</th>
             <th className="text-right">Price</th>
@@ -367,12 +383,12 @@ export default function Products() {
         <tbody>
           {paged.pageItems.map((p) => (
             <tr key={p.id}>
-              <td>{p.name}</td>
-              <td className="muted">{p.printName ?? '—'}</td>
-              <td>{p.category}</td>
+              {view === 'LENS' ? <><td>{p.lensType}</td><td>{p.lensIndex}</td><td>{p.lensCoating}</td></> :
+                <><td>{p.name}</td><td className="muted">{p.printName ?? '—'}</td></>}
+              <td>{p.category}{p.itemType === 'SERVICE' ? ' · Service' : p.itemType === 'LENS' ? ' · Lens' : ''}</td>
               <td>{p.unit}</td>
               <td className="text-right">{p.price}</td>
-              <td className="text-right">{p.stockQty}</td>
+              <td className="text-right">{p.itemType === 'SERVICE' ? '—' : p.stockQty}</td>
               <td className="muted" style={{ fontSize: 12 }}>
                 {p.barcode ? (
                   <span style={{ fontFamily: 'monospace' }}>{p.barcode}</span>
@@ -389,7 +405,7 @@ export default function Products() {
             </tr>
           ))}
           {paged.total === 0 && (
-            <tr><td colSpan={9} className="muted">No products yet. Scan a barcode above to add one.</td></tr>
+            <tr><td colSpan={view === 'LENS' ? 10 : 9} className="muted">No matching items.</td></tr>
           )}
         </tbody>
       </table>
@@ -490,6 +506,26 @@ export default function Products() {
               </div>
             </div>
 
+            <div className="field">
+              <label>Item type</label>
+              <select value={editing.itemType ?? 'PRODUCT'} onChange={(e) => set('itemType', e.target.value as Product['itemType'])}>
+                <option value="PRODUCT">Product</option>
+                <option value="LENS">Lens</option>
+                <option value="SERVICE">Service</option>
+              </select>
+            </div>
+            {editing.itemType === 'LENS' && <div className="row-2">
+              <div className="field"><label>Lens type</label>
+                <input required value={editing.lensType ?? ''} onChange={e => set('lensType', e.target.value)} placeholder="Single vision" />
+              </div>
+              <div className="field"><label>Index</label>
+                <input required type="number" min="0.01" step="any" value={editing.lensIndex ?? ''} onChange={e => set('lensIndex', e.target.value)} placeholder="1.60" />
+              </div>
+              <div className="field"><label>Coating</label>
+                <input required value={editing.lensCoating ?? ''} onChange={e => set('lensCoating', e.target.value)} placeholder="Anti-reflective" />
+              </div>
+            </div>}
+            {editing.itemType === 'SERVICE' && <p className="muted">Services have a selling price and do not track stock.</p>}
             {/* ── Product details ───────────────────────────────── */}
             <div className="field">
               <label>Product name *</label>
@@ -498,8 +534,8 @@ export default function Products() {
                 autoComplete="off"
                 value={editing.name ?? ''}
                 onChange={(e) => set('name', e.target.value)}
-                required
-                placeholder="e.g. India Gate Basmati Rice 1kg"
+                required={editing.itemType !== 'LENS'}
+                placeholder={editing.itemType === 'LENS' ? 'Generated from lens details' : 'e.g. Eye test or contact lens'}
               />
             </div>
             <div className="field">
@@ -543,7 +579,7 @@ export default function Products() {
                   placeholder="Max retail price" />
               </div>
             </div>
-            <div className="row-2">
+            {editing.itemType !== 'SERVICE' && <div className="row-2">
               <div className="field">
                 <label>Stock qty</label>
                 <input type="number" step="any" name="stockQty"
@@ -556,7 +592,7 @@ export default function Products() {
                   value={editing.lowStockAt ?? 10}
                   onChange={(e) => set('lowStockAt', Number(e.target.value))} />
               </div>
-            </div>
+            </div>}
             <div className="row-2">
               <div className="field">
                 <label>HSN Code</label>

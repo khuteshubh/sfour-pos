@@ -88,6 +88,8 @@ setupRouter.post(
       });
     }
 
+    await prisma.businessProfile.upsert({ where: { id: 1 }, update: { businessType }, create: { id: 1, businessType } });
+
     return sendSuccess(res, {
       userId: owner.id,
       username: owner.username,
@@ -107,3 +109,4 @@ setupRouter.get('/status', async (_req: Request, res: Response) => {
     requiresInit: userCount === 0,
   });
 });
+

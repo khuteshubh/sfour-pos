@@ -1,11 +1,12 @@
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu } from 'electron';
 import { hostname } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import {
   mkdirSync,
   readFileSync,
   writeFileSync,
   existsSync,
+  statSync,
   appendFileSync
 } from 'node:fs';
 import { fork, type ChildProcess } from 'node:child_process';
@@ -130,6 +131,26 @@ async function runMigrations(dbPath: string): Promise<void> {
     }
   }
 
+  // VACUUM INTO produces a consistent SQLite snapshot, including committed WAL data.
+  // Abort startup if the snapshot cannot be created before a migration.
+  if (existsSync(dbPath) && statSync(dbPath).size > 0) {
+    const backupDir = join(dirname(dbPath), 'migration-backups');
+    mkdirSync(backupDir, { recursive: true });
+    const backupPath = join(backupDir, `before-migration-${Date.now()}-${randomBytes(6).toString('hex')}.db`);
+    const sql = `VACUUM INTO '${backupPath.replace(/'/g, "''")}';`;
+    const { spawnSync } = require('node:child_process') as typeof import('node:child_process');
+    const snapshot = spawnSync(nodeExe, [prismaCli, 'db', 'execute', '--stdin', '--schema', schemaPath], {
+      cwd: serverBase,
+      env: { ...process.env, NODE_ENV: 'production', DATABASE_URL: `file:${dbPath}` },
+      input: sql,
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    if (snapshot.error || snapshot.status !== 0 || !existsSync(backupPath) || statSync(backupPath).size === 0) {
+      throw new Error(`Pre-migration backup failed. Migration was not started. ${snapshot.error?.message || snapshot.stderr || ''}`);
+    }
+    console.log('[SFOUR] Pre-migration backup:', backupPath);
+  }
   console.log('[SFOUR] Running Prisma migrations...');
   console.log('[SFOUR] Node:', nodeExe);
   console.log('[SFOUR] Prisma CLI:', prismaCli);
@@ -986,3 +1007,5 @@ ipcMain.handle('print:labels', async (_event, html: string, printer: string, a4:
     return { success: false, error: e instanceof Error ? e.message : 'Printing failed' };
   } finally { if (!win.isDestroyed()) win.destroy(); }
 });
+
+

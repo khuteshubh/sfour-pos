@@ -1,3 +1,4 @@
+import { productKindFields } from '../services/product-kind.service';
 import { Router, Request, Response } from 'express';
 import { body, param, query } from 'express-validator';
 import { validate } from '../middleware/validate';
@@ -17,7 +18,7 @@ productRouter.get('/export', requireRole('OWNER'), async (req: Request, res: Res
     orderBy: { name: 'asc' },
   });
 
-  const header = 'name,printName,category,unit,price,stockQty,lowStockAt,isRawMilk,quickQtys,barcode,mrp,hsnCode,taxSlab,isBarcoded';
+  const header = 'name,printName,category,unit,price,stockQty,lowStockAt,isRawMilk,quickQtys,barcode,mrp,hsnCode,taxSlab,isBarcoded,itemType,lensType,lensIndex,lensCoating';
   const rows = products.map((p) => {
     const pAny = p as Record<string, unknown>;
     return [
@@ -35,6 +36,8 @@ productRouter.get('/export', requireRole('OWNER'), async (req: Request, res: Res
       `"${String(pAny['hsnCode'] ?? '').replace(/"/g, '""')}"`,
       `"${String(pAny['taxSlab'] ?? '').replace(/"/g, '""')}"`,
       pAny['isBarcoded'] ? 'true' : 'false',
+      p.itemType,
+      ...[p.lensType, p.lensIndex, p.lensCoating].map(v => `"${(v ?? '').replace(/"/g, '""')}"`),
     ].join(',');
   });
 
@@ -144,7 +147,19 @@ productRouter.post('/import', requireRole('OWNER'), async (req: Request, res: Re
       };
 
       const existing = await prisma.product.findFirst({ where: { name } });
+      const kind = productKindFields({
+        itemType: cols[14]?.trim() || existing?.itemType || 'PRODUCT',
+        lensType: cols[15] || existing?.lensType,
+        lensIndex: cols[16] || existing?.lensIndex,
+        lensCoating: cols[17] || existing?.lensCoating,
+      }, existing ?? undefined);
+      if (existing && existing.itemType !== kind.itemType) throw new Error('CSV cannot change an existing item type');
+      Object.assign(data, kind);
       if (existing) {
+        if (existing.itemType === 'SERVICE') {
+          data.stockQty = 0;
+          data.lowStockAt = 0;
+        }
         await prisma.product.update({ where: { id: existing.id }, data });
         updated++;
       } else {
@@ -191,16 +206,13 @@ productRouter.get(
         ...(search && {
           name: { contains: search },
         }),
-        ...(lowStock === 'true' && {
-          stockQty: { lte: prisma.product.fields.lowStockAt as any },
-        }),
       },
       orderBy: { name: 'asc' },
     });
 
     // Manual low-stock filter since SQLite can't compare two columns directly
     const result = lowStock === 'true'
-      ? products.filter((p) => p.stockQty <= p.lowStockAt)
+      ? products.filter((p) => p.itemType !== 'SERVICE' && p.stockQty <= p.lowStockAt)
       : products;
 
     return sendSuccess(res, result);
@@ -226,6 +238,7 @@ productRouter.post(
   '/',
   requireRole('OWNER'),
   [
+    body('itemType').optional().isIn(['PRODUCT', 'LENS', 'SERVICE']),
     body('name').trim().notEmpty(),
     body('category').optional().isString(),
     body('unit').optional().isString(),
@@ -254,14 +267,22 @@ productRouter.post(
       if (existing) return sendError(res, `Barcode "${barcode}" already used by "${existing.name}"`);
     }
 
+    let kind: ReturnType<typeof productKindFields>;
+    try { kind = productKindFields(req.body); }
+    catch (err) { return sendError(res, (err as Error).message); }
+    if (kind.itemType === 'LENS' && await prisma.product.findFirst({ where: {
+      lensType: kind.lensType, lensIndex: kind.lensIndex, lensCoating: kind.lensCoating
+    } })) return sendError(res, 'This lens combination already exists', 409);
+
     const product = await prisma.product.create({
       data: {
-        name,
+        name: kind.itemType === 'LENS' ? `${kind.lensType} ${kind.lensIndex} ${kind.lensCoating}` : name,
         category: category ?? 'GENERAL',
         unit: unit ?? 'pcs',
         price,
         stockQty: stockQty ?? 0,
         lowStockAt: lowStockAt ?? 10,
+        ...kind,
         ...(quickQtys !== undefined && { quickQtys }),
         ...(barcode !== undefined && { barcode: barcode || null }),
         ...(mrp !== undefined && { mrp }),
@@ -290,8 +311,9 @@ productRouter.put(
   requireRole('OWNER'),
   [
     param('id').isInt({ min: 1 }),
+    body('itemType').optional().isIn(['PRODUCT', 'LENS', 'SERVICE']),
     body('name').optional().trim().notEmpty(),
-    body('category').optional().isIn(['MILK', 'CURD', 'GHEE', 'GENERAL']),
+    body('category').optional().isString(),
     body('unit').optional().isString(),
     body('price').optional().isFloat({ min: 0 }),
     body('stockQty').optional().isFloat({ min: 0 }),
@@ -308,15 +330,31 @@ productRouter.put(
     const { name, category, unit, price, stockQty, lowStockAt, isActive, quickQtys,
             barcode, mrp, hsnCode, taxSlab, isBarcoded } = req.body;
 
+    let kind: ReturnType<typeof productKindFields>;
+    try { kind = productKindFields(req.body, product); }
+    catch (err) { return sendError(res, (err as Error).message); }
+    if ((product.itemType === 'SERVICE') !== (kind.itemType === 'SERVICE')) {
+      const history = await Promise.all([
+        prisma.billItem.count({ where: { productId } }),
+        prisma.purchaseItem.count({ where: { productId } }),
+        prisma.stockLedger.count({ where: { productId } }),
+      ]);
+      if (history.some(n => n > 0)) return sendError(res, 'Items with history cannot change between service and stock', 409);
+    }
+    if (kind.itemType === 'LENS' && await prisma.product.findFirst({ where: {
+      id: { not: productId }, lensType: kind.lensType, lensIndex: kind.lensIndex, lensCoating: kind.lensCoating
+    } })) return sendError(res, 'This lens combination already exists', 409);
+
     const updated = await prisma.product.update({
       where: { id: productId },
       data: {
+        ...kind,
         ...(name !== undefined && { name }),
         ...(category !== undefined && { category }),
         ...(unit !== undefined && { unit }),
         ...(price !== undefined && { price }),
-        ...(stockQty !== undefined && { stockQty }),
-        ...(lowStockAt !== undefined && { lowStockAt }),
+         ...(stockQty !== undefined && kind.itemType !== 'SERVICE' && { stockQty }),
+         ...(lowStockAt !== undefined && kind.itemType !== 'SERVICE' && { lowStockAt }),
         ...(isActive !== undefined && { isActive }),
         ...(quickQtys !== undefined && { quickQtys }),
         ...(barcode !== undefined && { barcode: barcode || null }),
@@ -324,6 +362,7 @@ productRouter.put(
         ...(hsnCode !== undefined && { hsnCode: hsnCode || null }),
         ...(taxSlab !== undefined && { taxSlab: taxSlab || null }),
         ...(isBarcoded !== undefined && { isBarcoded }),
+        ...(kind.itemType === 'LENS' && { name: `${kind.lensType} ${kind.lensIndex} ${kind.lensCoating}` }),
       } as Parameters<typeof prisma.product.update>[0]['data'],
     });
 
@@ -358,6 +397,7 @@ productRouter.patch(
     const product = await prisma.product.findUnique({ where: { id: productId } });
     if (!product) return sendError(res, 'Product not found', 404);
 
+    if (product.itemType === 'SERVICE') return sendError(res, 'Services do not track stock');
     const newQty = product.stockQty + adjustment;
     if (newQty < 0) {
       return sendError(res, `Insufficient stock. Available: ${product.stockQty}`);

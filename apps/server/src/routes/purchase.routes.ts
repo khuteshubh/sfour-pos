@@ -121,6 +121,8 @@ purchaseRouter.post(
         return sendError(res, 'Product not found', 404);
       }
 
+      if (products.some(p => p.itemType === 'SERVICE')) return sendError(res, 'Services cannot be received into stock');
+
       const priced = items.map((it) => {
         const product = productById.get(it.productId);
         const subtotal = roundMoney(it.qty * it.costPrice);

@@ -201,7 +201,7 @@ export default function Billing() {
 
   // ── Cart helpers ──────────────────────────────────────────────
   function isLoose(product: Product) {
-    return ['l', 'kg', 'g', 'ml'].includes(product.unit.trim().toLowerCase());
+    return product.itemType !== 'SERVICE' && ['l', 'kg', 'g', 'ml'].includes(product.unit.trim().toLowerCase());
   }
 
   /** Packet and barcoded items go straight in. Loose milk and weight still open the qty picker. */
@@ -510,7 +510,7 @@ export default function Billing() {
     for (const [productId, qty] of qtyByProduct) {
       const product = products.find((row) => row.id === productId);
       if (!product) { stop('A product in the cart is no longer available'); return; }
-      if (product.stockQty < qty) {
+      if (product.itemType !== 'SERVICE' && product.stockQty < qty) {
         stop(`Insufficient stock for "${product.name}". Available: ${product.stockQty}`);
         return;
       }
@@ -784,9 +784,10 @@ export default function Billing() {
               <div className="product-tile-name">{p.printName ?? p.name}</div>
               <div className="product-tile-price">₹{p.price}/{p.unit}</div>
               <div className="product-tile-stock">
-                <span className={p.stockQty <= p.lowStockAt ? 'pill pill-low' : 'pill'}>
-                  {p.stockQty}{p.unit}
-                </span>
+                {p.itemType === 'SERVICE' ? <span className="pill">Service</span> :
+                  <span className={p.stockQty <= p.lowStockAt ? 'pill pill-low' : 'pill'}>
+                    {p.stockQty}{p.unit}
+                  </span>}
               </div>
             </button>
           ))}

@@ -1,3 +1,4 @@
+import { isBusinessType } from '../modules/business/business.service';
 import { prisma } from '../utils/prisma';
 
 /**
@@ -51,15 +52,19 @@ export async function updateSettings(
     SETTING_KEYS.includes(key as SettingKey)
   );
 
-  await prisma.$transaction(
-    entries.map(([key, value]) =>
+  const operations = entries.map(([key, value]) =>
       prisma.setting.upsert({
         where: { key },
         update: { value: String(value) },
         create: { key, value: String(value) },
       })
-    )
-  );
+    );
+  const businessType = updates.businessType;
+  if (businessType !== undefined && !isBusinessType(businessType)) throw new Error("Invalid business type");
+  await prisma.$transaction([...operations, ...(businessType ? [prisma.businessProfile.upsert({
+    where: { id: 1 }, update: { businessType }, create: { id: 1, businessType },
+  })] : [])]);
 
   return getAllSettings();
 }
+
