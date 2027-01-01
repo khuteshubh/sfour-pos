@@ -60,6 +60,10 @@ export default function AppShell() {
         {/* ── Billing (always visible) ─────────────────── */}
         <div className="nav-group">
           <div className="nav-group-label">Billing</div>
+          <NavLink to="/optical" end>
+            <span className="nav-icon">◉</span>
+            {!collapsed && <span className="nav-label">Optical desk</span>}
+          </NavLink>
           <NavLink to="/billing" end>
             <span className="nav-icon">◈</span>
             {!collapsed && <span className="nav-label">New Bill</span>}

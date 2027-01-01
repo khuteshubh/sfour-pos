@@ -20,6 +20,7 @@ import PurchaseDetail from './screens/PurchaseDetail';
 import MilkCollection from './screens/MilkCollection';
 import Categories from './screens/masters/Categories';
 import Frames from './screens/Frames';
+import Optical from './screens/Optical';
 import Products from './screens/masters/Products';
 import Suppliers from './screens/masters/Suppliers';
 import Farmers from './screens/masters/Farmers';
@@ -95,6 +96,7 @@ export default function App() {
           <Route path="/milk" element={<MilkCollection />} />
           <Route path="/masters/categories" element={<Categories />} />
           <Route path="/frames" element={<Frames />} />
+          <Route path="/optical" element={<Optical />} />
           <Route path="/masters/products" element={<Products />} />
           <Route path="/masters/suppliers" element={<Suppliers />} />
           <Route path="/masters/farmers" element={<Farmers />} />

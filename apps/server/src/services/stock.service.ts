@@ -2,6 +2,7 @@ import { Prisma, PrismaClient } from '@prisma/client';
 import { prisma } from '../utils/prisma';
 
 export type StockMovementType =
+  | 'OPENING'
   | 'PURCHASE'
   | 'SALE'
   | 'WASTAGE'

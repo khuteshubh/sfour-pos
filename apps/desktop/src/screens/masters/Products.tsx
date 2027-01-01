@@ -243,6 +243,7 @@ export default function Products() {
     setError(''); setSaving(true);
     try {
       const payload: Draft = {
+        costPrice: editing.costPrice ?? null,
         itemType: editing.itemType ?? 'PRODUCT',
         lensType: editing.lensType || null, lensIndex: editing.lensIndex || null,
         lensCoating: editing.lensCoating || null,
@@ -563,6 +564,11 @@ export default function Products() {
                   onChange={(e) => handleUnitChange(e.target.value)}
                 />
               </div>
+            </div>
+            <div className="field">
+              <label>Cost price (₹) — optional</label>
+              <input type="number" min="0" step=".01" value={editing.costPrice ?? ''}
+                onChange={e=>set('costPrice',e.target.value === '' ? null : Number(e.target.value))}/>
             </div>
             <div className="row-2">
               <div className="field">

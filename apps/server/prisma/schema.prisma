@@ -79,6 +79,7 @@ model Shift {
 }
 
 model Customer {
+  mobileKey String?
   id        Int      @id @default(autoincrement())
   name      String
   phone     String?
@@ -89,7 +90,10 @@ model Customer {
   updatedAt DateTime @updatedAt
 
   bills Bill[]
+  prescriptions Prescription[]
 
+  @@index([phone])
+  @@index([mobileKey])
   @@map("customers")
 }
 
@@ -130,6 +134,12 @@ model Product {
   isFrame    Boolean @default(false)
   brand      String?
   model      String?
+  eyeSize    Float?
+  bridgeSize Float?
+  templeSize Float?
+  material   String?
+  costPrice  Float?
+  supplierName String?
   frameSize  String?
   colour     String?
   shape      String?
@@ -275,6 +285,7 @@ model Bill {
   customer   Customer?     @relation(fields: [customerId], references: [id])
   items      BillItem[]
   payments   Payment[]
+  opticalOrder OpticalOrder?
   cancellation Cancellation?
 
   @@map("bills")
@@ -286,6 +297,8 @@ model BillItem {
   productId  Int
   qty        Float
   unitPrice  Float
+  costAtSale Float?
+  returnItems OpticalReturnItem[]
   subtotal   Float
 
   bill    Bill    @relation(fields: [billId], references: [id])
@@ -376,4 +389,76 @@ model FeatureFlag {
 
   @@id([businessType, key])
   @@map("feature_flags")
+}
+
+model Prescription {
+  id Int @id @default(autoincrement())
+  customerId Int
+  doctor String
+  prescribedAt DateTime
+  rightSph Float?
+  rightCyl Float?
+  rightAxis Int?
+  rightAdd Float?
+  rightPd Float?
+  leftSph Float?
+  leftCyl Float?
+  leftAxis Int?
+  leftAdd Float?
+  leftPd Float?
+  notes String?
+  createdAt DateTime @default(now())
+  customer Customer @relation(fields: [customerId], references: [id])
+  orders OpticalOrder[]
+  @@index([customerId, prescribedAt])
+  @@map("prescriptions")
+}
+
+model OpticalOrder {
+  id Int @id @default(autoincrement())
+  billId Int @unique
+  prescriptionId Int
+  status String @default("Ordered")
+  expectedAt DateTime?
+  gstAmount Float @default(0)
+  createdAt DateTime @default(now())
+  bill Bill @relation(fields: [billId], references: [id])
+  prescription Prescription @relation(fields: [prescriptionId], references: [id])
+  history OrderStatusHistory[]
+  returns OpticalReturn[]
+  @@index([status, expectedAt])
+  @@map("optical_orders")
+}
+
+model OrderStatusHistory {
+  id Int @id @default(autoincrement())
+  orderId Int
+  status String
+  createdAt DateTime @default(now())
+  order OpticalOrder @relation(fields: [orderId], references: [id])
+  @@index([orderId, createdAt])
+  @@map("order_status_history")
+}
+
+model OpticalReturn {
+  id Int @id @default(autoincrement())
+  orderId Int
+  items OpticalReturnItem[]
+  creditAmount Float
+  refundAmount Float
+  reason String
+  createdAt DateTime @default(now())
+  order OpticalOrder @relation(fields: [orderId], references: [id])
+  @@map("optical_returns")
+}
+
+model OpticalReturnItem {
+  id Int @id @default(autoincrement())
+  returnId Int
+  billItemId Int
+  qty Float
+  returned OpticalReturn @relation(fields: [returnId], references: [id])
+  billItem BillItem @relation(fields: [billItemId], references: [id])
+  @@index([billItemId])
+  @@map("optical_return_items")
 }

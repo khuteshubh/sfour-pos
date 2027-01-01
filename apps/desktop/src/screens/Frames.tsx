@@ -6,12 +6,13 @@ interface Frame {
   id: number; name: string; brand: string | null; model: string | null;
   frameSize: string | null; colour: string | null; shape: string | null;
   gender: string | null; mrp: number | null; price: number; barcode: string | null;
+  costPrice?: number|null; material?: string|null; supplierName?: string|null;
   stockQty: number; lowStockAt: number; photoPath: string | null; isActive: boolean;
 }
 type Draft = { brand: string; model: string; frameSize: string; colour: string; shape: string;
-  gender: string; mrp: string; price: string; barcode: string; stockQty: string; lowStockAt: string };
+  gender: string; mrp: string; price: string; costPrice:string; material:string; supplierName:string; barcode: string; stockQty: string; lowStockAt: string };
 const blank: Draft = { brand:'', model:'', frameSize:'', colour:'', shape:'', gender:'',
-  mrp:'', price:'', barcode:'', stockQty:'0', lowStockAt:'10' };
+  mrp:'', price:'', costPrice:'', material:'', supplierName:'', barcode:'', stockQty:'0', lowStockAt:'10' };
 type LabelSettings = { width: number; height: number; mode: 'label' | 'a4'; printer: string; copies: number; start: number; gap: number; left: number; top: number };
 const defaultLabel: LabelSettings = { width: 50, height: 30, mode:'label', printer:'', copies:1, start:1, gap:2, left:5, top:5 };
 function readLabel(): LabelSettings {
@@ -83,6 +84,7 @@ export default function Frames() {
   const [editing,setEditing] = useState<number | null>(null);
   const [photo,setPhoto] = useState<File | null>(null);
   const [message,setMessage] = useState(''); const [error,setError] = useState('');
+  const [importPreview,setImportPreview] = useState<{kind:string; data:string; rows:Array<{row:number;values:Record<string,unknown>;errors:string[]}>}|null>(null);
   const [busy,setBusy] = useState(false); const [page,setPage] = useState(0);
   const [selected,setSelected] = useState<number[]>([]);
   const [label,setLabel] = useState<LabelSettings>(readLabel);
@@ -107,13 +109,14 @@ export default function Frames() {
     setError(''); setMessage(''); setPhoto(null); setEditing(f?.id ?? null);
     setDraft(f ? { brand:f.brand ?? '', model:f.model ?? '', frameSize:f.frameSize ?? '', colour:f.colour ?? '',
       shape:f.shape ?? '', gender:f.gender ?? '', mrp:String(f.mrp ?? ''), price:String(f.price),
+      costPrice:String(f.costPrice ?? ''), material:f.material ?? '', supplierName:f.supplierName ?? '',
       barcode:f.barcode ?? '', stockQty:String(f.stockQty), lowStockAt:String(f.lowStockAt) } : { ...blank });
   }
   async function save() {
     if (!draft) return;
     setBusy(true); setError('');
     try {
-      const body = { ...draft, mrp:Number(draft.mrp), price:draft.price === '' ? Number(draft.mrp) : Number(draft.price),
+      const body = { ...draft, costPrice:draft.costPrice === '' ? null : Number(draft.costPrice), mrp:Number(draft.mrp), price:draft.price === '' ? Number(draft.mrp) : Number(draft.price),
         stockQty:Number(draft.stockQty), lowStockAt:Number(draft.lowStockAt) };
       const f = await unwrap<Frame>(editing ? api.put('/api/frames/' + editing,body) : api.post('/api/frames',body));
       setEditing(f.id);
@@ -133,15 +136,39 @@ export default function Frames() {
     if (!file) return;
     const kind = file.name.split('.').pop()?.toLowerCase();
     if ((kind !== 'csv' && kind !== 'xlsx') || file.size > 11*1024*1024) { setError('Choose a CSV or XLSX up to 11 MB'); return; }
-    setBusy(true); setError(''); setMessage('');
+    setBusy(true); setError(''); setMessage(''); setImportPreview(null);
     try {
-      const result = await unwrap<{created:number; errors:string[]}>(api.post('/api/frames/import',{kind,data:await readFile(file)}, {timeout:300000}));
-      setMessage('Imported ' + result.created + ' frames.' + (result.errors.length ? ' Errors: ' + result.errors.slice(0,20).join(' | ') : ''));
-      await load();
+      const data = await readFile(file);
+      const result = await unwrap<{rows:Array<{row:number;values:Record<string,unknown>;errors:string[]}>}>(api.post('/api/frames/import',{kind,data,preview:true},{timeout:300000}));
+      setImportPreview({kind,data,rows:result.rows});
     } catch(e) { setError(errorText(e)); } finally { setBusy(false); }
   }
+  async function confirmImport() {
+    if (!importPreview) return;
+    setBusy(true); setError('');
+    try {
+      const result = await unwrap<{created:number;errors:string[]}>(api.post('/api/frames/import',{
+        kind:importPreview.kind,data:importPreview.data,preview:false
+      },{timeout:300000}));
+      setMessage('Imported ' + result.created + ' frames. ' + result.errors.join(' | '));
+      setImportPreview(null); await load();
+    } catch(e) { setError(errorText(e)); } finally { setBusy(false); }
+  }
+  async function attachPhotos(files:FileList|null) {
+    if (!files) return;
+    setBusy(true); setError(''); let attached=0; const errors:string[]=[];
+    try {
+      for (const file of Array.from(files)) {
+        try {
+          await unwrap(api.post('/api/frames/photos/attach',{filename:file.name,data:await readFile(file)}));
+          attached++;
+        } catch(e) { errors.push(file.name + ': ' + errorText(e)); }
+      }
+      setMessage('Attached ' + attached + ' photos. ' + errors.join(' | ')); await load();
+    } finally { setBusy(false); }
+  }
   async function downloadTemplate() {
-    const csv = 'brand,model,size,colour,shape,gender,mrp,price,barcode,stockQty,lowStockAt\r\nExample,MODEL-01,52-18-140,Black,Rectangle,Unisex,1499,1299,,5,2\r\n';
+    const csv = 'barcode,brand,model_no,colour,eye_size,bridge,temple,material,shape,gender,cost_price,mrp,sale_price,quantity,supplier\r\n,Example,MODEL-01,Black,52,18,140,Acetate,Rectangle,Unisex,800,1499,1299,5,Example Supplier\r\n';
     const result = await window.desktop.saveFile('frame-import-template.csv', new TextEncoder().encode(csv).buffer as ArrayBuffer);
     if (result.error) setError(result.error);
   }
@@ -176,6 +203,18 @@ export default function Frames() {
   }
   const visible = frames.slice(page*50,(page+1)*50);
   return <div className="list-screen">
+    {importPreview && <section className="card">
+      <h3>Import preview · {importPreview.rows.length} rows</h3>
+      <div style={{maxHeight:300,overflow:'auto'}}><table><thead><tr><th>Row</th><th>Brand</th><th>Model</th><th>Size</th><th>Sale</th><th>Validation</th></tr></thead>
+      <tbody>{importPreview.rows.map(r=><tr key={r.row}><td>{r.row}</td><td>{String(r.values.brand ?? '')}</td>
+        <td>{String(r.values.model ?? '')}</td><td>{String(r.values.frameSize ?? '')}</td><td>{String(r.values.price ?? '')}</td>
+        <td>{r.errors.join('; ') || 'Ready'}</td></tr>)}</tbody></table></div>
+      <button disabled={busy || importPreview.rows.some(r=>r.errors.length>0)} onClick={()=>void confirmImport()}>Confirm import</button>
+      <button onClick={()=>setImportPreview(null)}>Cancel</button>
+    </section>}
+    <label className="btn btn-sm btn-secondary">Attach photos by barcode or model
+      <input type="file" accept="image/png,image/jpeg" multiple hidden onChange={e=>{void attachPhotos(e.target.files);e.target.value='';}}/>
+    </label>
     <div className="page-head"><h2>Frames</h2><div className="toolbar">
       <button className="btn" onClick={() => edit()}>Add frame</button>
       <label className="btn btn-secondary">Import CSV / Excel<input hidden type="file" accept=".csv,.xlsx" disabled={busy}
@@ -193,6 +232,8 @@ export default function Frames() {
       <label><input type="checkbox" checked={filters.archived} onChange={e => setFilters({...filters,archived:e.target.checked})}/> Include inactive</label>
       <label><input type="checkbox" checked={filters.lowStock} onChange={e => setFilters({...filters,lowStock:e.target.checked})}/> Low stock only</label>
     </div>
+    <div className="toolbar"><button onClick={()=>setSelected(frames.map(f=>f.id))}>Select all filtered frames</button>
+      <button onClick={()=>setSelected([])}>Clear selection</button></div>
     <div className="list-scroll"><table><thead><tr><th><input type="checkbox" aria-label="Select page"
       checked={visible.length > 0 && visible.every(f => selected.includes(f.id))}
       onChange={e => setSelected(e.target.checked ? [...new Set([...selected,...visible.map(f=>f.id)])] : selected.filter(id=>!visible.some(f=>f.id===id)))} /></th>
@@ -212,9 +253,9 @@ export default function Frames() {
       <button disabled={(page+1)*50 >= frames.length} onClick={()=>setPage(page+1)}>Next</button></div>
     {draft && <div className="modal-overlay"><div className="modal" style={{maxHeight:'90vh',overflow:'auto'}}>
       <h3>{editing ? 'Edit frame' : 'Add frame'}</h3>
-      {(['brand','model','frameSize','colour','shape','gender','mrp','price','barcode','lowStockAt',...(!editing ? ['stockQty' as const] : [])] as const).map(k =>
+      {(['brand','model','frameSize','colour','material','supplierName','shape','gender','costPrice','mrp','price','barcode','lowStockAt',...(!editing ? ['stockQty' as const] : [])] as const).map(k =>
         <label key={k} style={{display:'block',marginBottom:8}}>{k === 'frameSize' ? 'Size' : k}
-          <input className="input" type={['mrp','price','lowStockAt','stockQty'].includes(k) ? 'number' : 'text'} min="0"
+          <input className="input" type={['costPrice','mrp','price','lowStockAt','stockQty'].includes(k) ? 'number' : 'text'} min="0"
             value={draft[k]} onChange={e=>setDraft({...draft,[k]:e.target.value})}/></label>)}
       <label>Photo (JPEG or PNG, max 7.5 MB)<input type="file" accept="image/png,image/jpeg"
         onChange={e=>{const f=e.target.files?.[0]; if(f && f.size>7.5*1024*1024){setError('Photo too large');setPhoto(null);} else setPhoto(f ?? null);}}/></label>

@@ -1,3 +1,4 @@
+import { mobileKey } from '../modules/optical-prescription';
 import { Router, Request, Response } from 'express';
 import { body, param, query } from 'express-validator';
 import { validate } from '../middleware/validate';
@@ -19,17 +20,14 @@ customerRouter.get(
   async (req: Request, res: Response) => {
     const { search } = req.query as { search?: string };
 
+    const key = search && /^[+\d () .-]+$/.test(search) ? mobileKey(search) : null;
     const customers = await prisma.customer.findMany({
       where: {
         isActive: true,
-        ...(search && {
-          OR: [
-            { name: { contains: search } },
-            { phone: { contains: search } },
-          ],
-        }),
+        ...(key ? { mobileKey: { gte:key, lt:key + '\uffff' } }
+          : search ? { name: { contains:search } } : {}),
       },
-      orderBy: { name: 'asc' },
+      orderBy: { name:'asc' },
     });
 
     return sendSuccess(res, customers);
@@ -79,7 +77,7 @@ customerRouter.post(
     };
 
     const customer = await prisma.customer.create({
-      data: { name, phone, address },
+      data: { name, phone, mobileKey: mobileKey(phone), address },
     });
 
     await writeAuditLog({
@@ -117,7 +115,7 @@ customerRouter.put(
       where: { id: customerId },
       data: {
         ...(name !== undefined && { name }),
-        ...(phone !== undefined && { phone }),
+        ...(phone !== undefined && { phone, mobileKey: mobileKey(phone) }),
         ...(address !== undefined && { address }),
         ...(isActive !== undefined && { isActive }),
       },

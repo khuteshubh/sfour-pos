@@ -24,6 +24,9 @@ settingsRouter.put(
   '/',
   requireRole('OWNER'),
   [
+    body('invoiceLogoPath').optional().isString(),
+    body('invoiceTerms').optional().isString(),
+    body('invoiceWarranty').optional().isString(),
     body('businessType').optional().isIn(['GENERAL', 'DAIRY', 'SUPERMARKET']),
     body('shopName').optional().trim(),
     body('shopAddress').optional().trim(),

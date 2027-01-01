@@ -18,6 +18,9 @@ export const SETTING_KEYS = [
   'gstEnabled',
   'gstRate',
   'gstType',
+  'invoiceLogoPath',
+  'invoiceTerms',
+  'invoiceWarranty',
 ] as const;
 
 export type SettingKey = (typeof SETTING_KEYS)[number];

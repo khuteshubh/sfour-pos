@@ -83,6 +83,7 @@ export interface Category {
 }
 
 export interface Product {
+  costPrice?: number | null;
   itemType?: 'PRODUCT' | 'LENS' | 'SERVICE';
   lensType?: string | null;
   lensIndex?: string | null;
